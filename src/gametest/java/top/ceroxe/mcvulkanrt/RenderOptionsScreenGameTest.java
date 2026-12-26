@@ -72,8 +72,8 @@ final class RenderOptionsScreenGameTest {
                 check(profile.value() == index, "Profile not detected");
                 check(session.require("dielectricRefinement").value() == (index == 1 ? 0 : 1), "Incorrect glass detail");
                 check(profile.impactLevel() == Math.min(index,3), "Wrong preset impact");
-                check(session.require("shadowScale").impactLevel() == new int[]{0,1,1,2,3}[index], "Wrong shadow impact");
-                check(session.require("shadowScale").value() == new int[]{0,5,4,2,1}[index], "Wrong shadow profile");
+                check(session.require("shadowScale").impactLevel() == 3, "Wrong shadow impact");
+                check(session.require("shadowScale").value() == new int[]{0,4,3,2,1}[index], "Wrong shadow profile");
                 check(session.require("renderDistance").selected().equals(index * 4 + 4), "Wrong view distance");
                 check(!session.require("frameGeneration").changed() && !session.require("rt").changed(), "Hardware switches changed");
             }
@@ -81,7 +81,7 @@ final class RenderOptionsScreenGameTest {
             check(profile.value() == 0 && session.require("dielectricRefinement").value() == 0,
                     "Custom did not restore the previous glass detail setting");
             profile.set(2);
-            session.require("shadowScale").set(3);
+            session.require("shadowScale").set(4);
             check(profile.value() == 0, "Edited profile was not custom");
             session.undo();
             check(screen.view().bounds("qualityProfile") != null, "Profile not visible on home page");
@@ -361,16 +361,17 @@ final class RenderOptionsScreenGameTest {
         int previous = shadow.value();
         int[] first = screen.view().bounds("shadowScale");
         check(first != null, "Shadow selector not visible");
-        for (int i = 0; i < 5; i++) {
+        check(shadow.options().size() == 4, "Expected four shadow resolutions");
+        for (int i = 0; i < 4; i++) {
             click(screen, first[0] + i * first[2] + first[2] / 2, first[1] + first[3] / 2);
-            check(shadow.value() == 5-i, "Shadow segment not mapped left to right: " + i);
+            check(shadow.value() == 4-i, "Shadow segment not mapped left to right: " + i);
         }
         screen.keyPressed(new KeyEvent(GLFW.GLFW_KEY_LEFT, 0, 0));
         check(shadow.value() == 2, "Left did not lower quality");
         screen.keyPressed(new KeyEvent(GLFW.GLFW_KEY_RIGHT, 0, 0));
         check(shadow.value() == 1, "Right did not raise quality");
         screen.keyPressed(new KeyEvent(GLFW.GLFW_KEY_ENTER, 0, 0));
-        check(shadow.value() == 5, "Full resolution did not wrap back to 1/5");
+        check(shadow.value() == 4, "Full resolution did not wrap back to 1/4");
         shadow.set(previous);
         MCVulkanRTClient.LOG.info("SHADOW_ORDER_PASS page={}", screen.view().pageIndex());
     }

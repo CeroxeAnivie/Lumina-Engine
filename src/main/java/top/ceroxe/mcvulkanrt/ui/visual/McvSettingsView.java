@@ -1448,8 +1448,8 @@ public final class McvSettingsView {
     }
 
     /**
-     * Rows whose options are laid out right-to-left on screen: the shadow scale reads 1/5 … 1× from
-     * left to right while its stored options stay 1× … 1/5. Clicking and the arrow keys follow what
+     * Rows whose options are laid out right-to-left on screen: the shadow scale reads 1/4 … 1× from
+     * left to right while its stored options stay 1× … 1/4. Clicking and the arrow keys follow what
      * is on screen, so the right arrow raises quality (smaller denominator).
      */
     private static boolean mirrored(SettingRow row) {

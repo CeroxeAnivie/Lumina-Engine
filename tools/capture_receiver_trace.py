@@ -161,7 +161,7 @@ if __name__=='__main__':
     parser.add_argument('--grass', type=Path, metavar='MOD_JAR', help='legacy seven-frame grass replay using a complete mod JAR')
     parser.add_argument('--template', type=Path)
     parser.add_argument('--output', type=Path)
-    parser.add_argument('--scale', type=int, choices=range(1, 6), default=3)
+    parser.add_argument('--scale', type=int, choices=range(1, 5), default=3)
     parser.add_argument('--motion', action='store_true')
     parser.add_argument('--pose', help='x y z yaw pitch for the hidden capture')
     parser.add_argument('--renderer-jar', type=Path, help='standalone renderer JAR, including its matching native runtime')

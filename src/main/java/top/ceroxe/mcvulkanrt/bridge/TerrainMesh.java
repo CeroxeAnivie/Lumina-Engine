@@ -272,9 +272,8 @@ public final class TerrainMesh {
         }
         var ranges = positions != null && mesh.indexBuffer() == null && !layer.translucent()
                 ? TerrainFaceRanges.capture(positions) : null;
-        // Raster-facing ranges use the authored geometry. Only the
-        // RT copy receives overlap, so separate opaque faces cannot leak along a shared edge.
-        if (stride == 16 && indices == null) TerrainRayEdges.overlapUnitFaces(positions);
+        // Keep shared endpoints bit-identical. Moving a quad edge also moves
+        // exposed silhouettes and creates blockers outside the raster surface.
         var normals=mesh instanceof TerrainVertexFrames.Mesh normal?normal.mcvulkanrt$takeNormals():null;
         var captured=positions!=null?new TerrainMesh(positions,firstLight,light,indices,count,normals,layer)
                 :new TerrainMesh(vertices,indices,count,layer,normals,stride);

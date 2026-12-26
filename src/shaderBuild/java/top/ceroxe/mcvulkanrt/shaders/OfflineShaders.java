@@ -169,6 +169,8 @@ public final class OfflineShaders {
                     shader("terrain_shadow", "fsh", defines, Set.of("CUTOUT_LAYERS","MINERAL_RECEIVER"));
                     defines.put("OPTICAL_DIFFUSE", "1");
                     shader("terrain_shadow", "fsh", defines, Set.of());
+                    shader("terrain_shadow", "fsh", defines, Set.of("CUTOUT_WITNESSES"));
+                    shader("terrain_shadow", "fsh", defines, Set.of("RECEIVER_IDENTITY","CUTOUT_WITNESSES"));
                     shader("terrain_shadow", "fsh", defines, Set.of("CUTOUT_LAYERS"));
                     shader("terrain_shadow", "fsh", defines, Set.of("RECEIVER_IDENTITY"));
                     shader("terrain_shadow", "fsh", defines, Set.of("RECEIVER_IDENTITY","CUTOUT_LAYERS"));
@@ -178,6 +180,8 @@ public final class OfflineShaders {
                         defines.put("RECEIVER_TRACE", Integer.toString(plane));
                         shader("terrain_shadow", "fsh", defines, Set.of());
                         shader("terrain_shadow", "fsh", defines, Set.of("RECEIVER_IDENTITY"));
+                        shader("terrain_shadow", "fsh", defines, Set.of("CUTOUT_WITNESSES"));
+                        shader("terrain_shadow", "fsh", defines, Set.of("RECEIVER_IDENTITY","CUTOUT_WITNESSES"));
                     }
                 }
             }
@@ -210,7 +214,7 @@ public final class OfflineShaders {
             source=VERSION.matcher(source).replaceFirst("$0#extension GL_ARB_fragment_shader_interlock : require\n"
                     + "layout(pixel_interlock_unordered) in;\n");
         compile("gl", name, stage, openGlSource(name, stage, source), defines, flags);
-        if (!stage.equals("comp") && !flags.contains("CUTOUT_LAYERS")) {
+        if (!stage.equals("comp") && !flags.contains("CUTOUT_LAYERS") && !flags.contains("CUTOUT_WITNESSES")) {
             compile("vk", name, stage, VERSION.matcher(source).replaceFirst("#version 450\n"), defines, flags);
         }
     }

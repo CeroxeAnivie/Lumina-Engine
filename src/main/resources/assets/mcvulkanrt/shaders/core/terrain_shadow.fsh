@@ -48,8 +48,10 @@ out vec4 fragColor;
 #ifndef RECEIVER_TRACE
 #define RECEIVER_TRACE 0
 #endif
-#ifdef CUTOUT_LAYERS
+#if defined(CUTOUT_LAYERS) || defined(CUTOUT_WITNESSES)
 #moj_import <mcvulkanrt:cutout_layers.glsl>
+#endif
+#ifdef CUTOUT_LAYERS
 #define DEFER_LAYER_OWNER
 vec4 layerMaterial;
 #endif

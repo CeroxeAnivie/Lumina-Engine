@@ -101,22 +101,61 @@ class RenderSettingsTest {
         Path file = directory.resolve("render.properties");
         RenderSettings.load(file);
         assertTrue(RenderSettings.SHADOW_MOTION.enabled());
-        assertEquals(4, RenderSettings.SHADOW_SCALE.value());
+        assertEquals(3, RenderSettings.SHADOW_SCALE.value());
 
         RenderSettings.SHADOW_MOTION.save(0);
-        RenderSettings.SHADOW_SCALE.save(5);
+        RenderSettings.SHADOW_SCALE.save(4);
         assertFalse(RenderSettings.SHADOW_MOTION.enabled());
-        assertEquals(5, RenderSettings.SHADOW_SCALE.value());
-        assertThrows(IllegalArgumentException.class, () -> RenderSettings.SHADOW_SCALE.save(6));
+        assertEquals(4, RenderSettings.SHADOW_SCALE.value());
+        assertThrows(IllegalArgumentException.class, () -> RenderSettings.SHADOW_SCALE.save(5));
 
         RenderSettings.load(file);
         assertFalse(RenderSettings.SHADOW_MOTION.enabled());
-        assertEquals(5, RenderSettings.SHADOW_SCALE.value());
+        assertEquals(4, RenderSettings.SHADOW_SCALE.value());
         RenderSettings.SHADOW_MOTION.save(null);
         RenderSettings.SHADOW_SCALE.save(null);
         RenderSettings.load(file);
         assertTrue(RenderSettings.SHADOW_MOTION.enabled());
-        assertEquals(4, RenderSettings.SHADOW_SCALE.value());
+        assertEquals(3, RenderSettings.SHADOW_SCALE.value());
+    }
+
+    @Test void invalidOverridesAreRemovedTogetherWithoutChangingValidOrUnknownKeys() throws IOException {
+        Path file = directory.resolve("render.properties");
+        for (String bad : new String[]{"", "not-a-number", "2147483648", "-1"}) {
+            StringBuilder text = new StringBuilder("uiLanguage=invalid\nfuture=keep\nbloom=63\n");
+            for (var setting : RenderSettings.values()) {
+                if (setting != RenderSettings.BLOOM) text.append(setting.key()).append('=').append(bad).append('\n');
+            }
+            Files.writeString(file, text);
+            RenderSettings.load(file);
+            for (var setting : RenderSettings.values()) {
+                if (setting == RenderSettings.BLOOM) continue;
+                assertNull(setting.override(), setting.key());
+                assertEquals(setting.fallback(), setting.value(), setting.key());
+            }
+            assertEquals("zh_cn", RenderSettings.language("zh_tw"));
+            assertEquals("en_us", RenderSettings.language("en_us"));
+            var saved = new java.util.Properties();
+            try (var reader = Files.newBufferedReader(file)) { saved.load(reader); }
+            assertEquals(java.util.Map.of("bloom", "63", "future", "keep"), saved);
+            RenderSettings.load(file);
+            assertEquals(63, RenderSettings.BLOOM.value());
+        }
+    }
+
+    @Test void obsoleteOrInvalidShadowScaleResetsToBalanced() throws IOException {
+        Path file = directory.resolve("render.properties");
+        assertEquals(4, RenderSettings.SHADOW_SCALE.max());
+        for (String raw : new String[]{"5", "6", "0", "-1", "invalid"}) {
+            Files.writeString(file, "shadowScale=" + raw + "\nbloom=63\n");
+            RenderSettings.load(file);
+            assertEquals(3, RenderSettings.SHADOW_SCALE.value());
+            assertNull(RenderSettings.SHADOW_SCALE.override());
+            assertFalse(Files.readString(file).contains("shadowScale="));
+            RenderSettings.load(file);
+            assertEquals(3, RenderSettings.SHADOW_SCALE.value());
+            assertEquals(63, RenderSettings.BLOOM.value());
+        }
     }
 
     @Test void atmosphereDefaultsOnAndItsOverrideSurvivesRestart() throws IOException {

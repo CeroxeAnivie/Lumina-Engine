@@ -514,7 +514,6 @@ public final class AtlasReader implements AutoCloseable {
         public long materialId(boolean doubleSided){return id+(doubleSided?1:0);}
         public long opaqueMaterialId(){return id+2;}
         public long transmissiveMaterialId(){return id+3;}
-        public boolean fullGlassFace(){return glass&&!blocksLight;}
         private long paneFilterId(){return id+8;}
         /** Vanilla panes reuse the block sprite. Identify their broad faces by the actual emitted plane. */
         public long translucentShadowMaterial(ByteBuffer vertices,int quad){

@@ -72,16 +72,15 @@ float witness(SurfaceDescriptor s,vec4 plane,vec2 pixel,vec3 visible,vec4 packet
 float rasterWitness(SurfaceDescriptor s,vec4 plane,ivec2 p,vec3 endpoint,vec2 pixel,bool visibilityOnly){
     vec2 ndc=(vec2(p)+.5)*pixel-1.;
     float solid=texelFetch(DepthSampler,p,0).r;
-#ifdef CUTOUT_LAYERS
+    float support=solid>0.?witness(s,plane,pixel,vec3(ndc,solid),texelFetch(ReceiverMotionSampler,p,0),1.,endpoint,visibilityOnly):0.;
+#if defined(CUTOUT_LAYERS) || defined(CUTOUT_WITNESSES)
     // Only immutable layer links are inspected. Never read the owner being
     // published by a neighbouring invocation, nor an unbounded overflow list.
     uint address=uint(p.y)*layerWidth+uint(p.x);
-    uint head=firstNode[address];
     if(cutoutRasterFallback(address))return 0.;
+    uint head=firstNode[address];
+    if(head==0u)return support;
     uint cursor=head&INDEX_MASK;
-    // A filtered edge can end at a fully covered texel. It lives in the
-    // raster, outside the partial-layer list, until owners are published.
-    float support=solid>0.?witness(s,plane,pixel,vec3(ndc,solid),texelFetch(ReceiverMotionSampler,p,0),1.,endpoint,visibilityOnly):0.;
     uint count=head>>24;
     if(count>MAX_LAYERS)return 0.;
     // The immutable chain is front-to-back. Once below the plane's entire
@@ -107,8 +106,7 @@ float rasterWitness(SurfaceDescriptor s,vec4 plane,ivec2 p,vec3 endpoint,vec2 pi
     }
     return cursor==0u?support:0.;
 #else
-    if(!(solid>0.))return 0.;
-    return witness(s,plane,pixel,vec3(ndc,solid),texelFetch(ReceiverMotionSampler,p,0),1.,endpoint,visibilityOnly);
+    return support;
 #endif
 }
 // Supercover walk: include both side pixels when the segment crosses a

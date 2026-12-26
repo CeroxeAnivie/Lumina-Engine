@@ -114,7 +114,7 @@ def validate(args):
     require(640 <= args.width <= 7680, 'Width must be 640..7680')
     require(480 <= args.height <= 4320, 'Height must be 480..4320')
     require(2 <= args.render_distance <= 32, 'RenderDistance must be 2..32')
-    require(1 <= args.shadow_scale <= 5, 'ShadowScale must be 1..5')
+    require(1 <= args.shadow_scale <= 4, 'ShadowScale must be 1..4')
     require(re.fullmatch(r'[1-9][0-9]*[mMgG]', args.heap), 'Heap must match [1-9][0-9]*[mMgG]')
     require(0 <= args.composition_steady_seconds <= 60 and 1 <= args.composition_frames <= 120,
             'Composition timing must be 0..60 seconds and 1..120 frames')

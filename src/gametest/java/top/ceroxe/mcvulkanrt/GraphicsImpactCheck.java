@@ -13,7 +13,7 @@ final class GraphicsImpactCheck {
     static void run(ClientGameTestContext context) {
         var base = new Case("base", Map.of());
         var tests = List.of(new Case("rtOff", Map.of(RT,0)), new Case("full", Map.of(SHADOW_SCALE,1)),
-                new Case("half", Map.of(SHADOW_SCALE,2)), new Case("fifth", Map.of(SHADOW_SCALE,5)),
+                new Case("half", Map.of(SHADOW_SCALE,2)), new Case("quarter", Map.of(SHADOW_SCALE,4)),
                 new Case("color", Map.of(PHOTO_COLOR,0)), new Case("bloom", Map.of(BLOOM,0)));
         int rounds = Integer.getInteger("mcvulkanrt.impactRounds", 3);
         context.runOnClient(mc -> MCVulkanRTClient.LOG.info("IMPACT_START gpu={} extent={}x{} chunks={} vsync={} fg={}",

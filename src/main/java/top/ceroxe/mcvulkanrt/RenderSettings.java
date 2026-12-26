@@ -46,7 +46,7 @@ public enum RenderSettings {
     SUN_PENUMBRA("sunPenumbra", "disableSunPenumbra"),
     SHADOW_RECONSTRUCTION("shadowReconstruction", "disableShadowReconstruction"),
     SHADOW_MOTION("shadowMotion", "disableShadowMotion"),
-    SHADOW_SCALE("shadowScale", "shadowScale", 1, 5, 4),
+    SHADOW_SCALE("shadowScale", "shadowScale", 1, 4, 3),
     OPTICAL_DIFFUSE("opticalDiffuse", "disableOpticalDiffuse"),
     DIELECTRIC_RADIANCE("dielectricRadiance", "disableDielectricRadiance"),
     DIELECTRIC_REFINEMENT("dielectricRefinement", "disableDielectricRefinement"),
@@ -156,7 +156,9 @@ public enum RenderSettings {
             if (propertyEnables) return Boolean.parseBoolean(System.getProperty(property, Boolean.toString(defaultValue != 0))) ? 1 : 0;
             return Boolean.getBoolean(property) ? 0 : defaultValue;
         }
-        return Math.clamp(Integer.getInteger(property, defaultValue), min, max);
+        int value = Integer.getInteger(property, defaultValue);
+        if (this == SHADOW_SCALE && (value < min || value > max)) return defaultValue;
+        return Math.clamp(value, min, max);
     }
 
     static synchronized void load(Path path) {
@@ -164,11 +166,17 @@ public enum RenderSettings {
         preview = Map.of();
         language = null;
         var loaded = new EnumMap<RenderSettings, Integer>(RenderSettings.class);
+        var properties = new Properties();
+        boolean repair = false;
         if (Files.exists(path)) {
             try (var reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
-                var properties = new Properties();
                 properties.load(reader);
                 language = properties.getProperty("uiLanguage");
+                if (language != null && !validLanguage(language)) {
+                    properties.remove("uiLanguage");
+                    language = null;
+                    repair = true;
+                }
                 for (var setting : values()) {
                     String raw = properties.getProperty(setting.key);
                     if (raw == null) continue;
@@ -177,14 +185,24 @@ public enum RenderSettings {
                         if (value < setting.min || value > setting.max) throw new NumberFormatException();
                         loaded.put(setting, value);
                     } catch (NumberFormatException invalid) {
+                        properties.remove(setting.key);
+                        repair = true;
                         MCVulkanRTClient.LOG.warn("Ignoring invalid render setting: key={}", setting.key);
                     }
                 }
             } catch (IOException | IllegalArgumentException failure) {
+                repair = false; // Never overwrite a partial or unreadable file.
                 MCVulkanRTClient.LOG.warn("Could not read render settings: file={}", path, failure);
             }
         }
         overrides = Map.copyOf(loaded);
+        if (repair) {
+            try {
+                writeProperties(properties);
+            } catch (IOException failure) {
+                MCVulkanRTClient.LOG.warn("Could not remove invalid render settings: file={}", path, failure);
+            }
+        }
         startup = Map.of(VANILLA_WATER, VANILLA_WATER.value(), COMPACT_LIGHTING, COMPACT_LIGHTING.value());
     }
 
@@ -209,13 +227,17 @@ public enum RenderSettings {
         revision++;
     }
 
+    private static boolean validLanguage(String code) {
+        return "zh_cn".equals(code) || "en_us".equals(code);
+    }
+
     static synchronized String language(String gameLanguage) {
-        if ("zh_cn".equals(language) || "en_us".equals(language)) return language;
+        if (validLanguage(language)) return language;
         return gameLanguage.startsWith("zh_") ? "zh_cn" : "en_us";
     }
 
     static synchronized void saveLanguage(String code) throws IOException {
-        if (!"en_us".equals(code) && !"zh_cn".equals(code)) throw new IllegalArgumentException("Unsupported menu language");
+        if (!validLanguage(code)) throw new IllegalArgumentException("Unsupported menu language");
         persist(Map.of(), code);
         language = code;
     }
@@ -235,6 +257,10 @@ public enum RenderSettings {
             if (selected == null) properties.remove(setting.key);
             else properties.setProperty(setting.key, Integer.toString(selected));
         });
+        writeProperties(properties);
+    }
+
+    private static void writeProperties(Properties properties) throws IOException {
         Files.createDirectories(file.getParent());
         Path temporary = Files.createTempFile(file.getParent(), "mcvulkanrt-render-", ".tmp");
         try {

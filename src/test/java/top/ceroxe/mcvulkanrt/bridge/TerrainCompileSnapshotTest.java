@@ -32,7 +32,7 @@ class TerrainCompileSnapshotTest {
         var mesh=snapshot.mcvulkanrt$meshes().get(ChunkSectionLayer.SOLID);
         assertNotNull(mesh);assertEquals(4,mesh.vertexCount);
         float edge = mesh.vertices().getFloat(16);
-        assertTrue(edge > 1 && edge < 1.001f);
+        assertEquals(1f, edge, "a silhouette cannot cast beyond its authored edge");
         assertEquals(edge, mesh.maxX);
         assertEquals(0f, mesh.shadowPositions().get(5)); // The face stays in its original plane.
         assertThrows(UnsupportedOperationException.class,()->snapshot.mcvulkanrt$meshes().clear());

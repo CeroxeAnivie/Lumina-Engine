@@ -1,4 +1,4 @@
-#ifdef CUTOUT_LAYERS
+#if defined(CUTOUT_LAYERS) || defined(CUTOUT_WITNESSES)
 // Heads contain one-based indices. The opaque raster owns full coverage;
 // fractional fragments preserve that surface until both are lit.
 struct CutoutNode { uint next,depth,colour,material,geometry,light; };

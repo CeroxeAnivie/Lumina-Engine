@@ -474,6 +474,39 @@ class CutoutFootprintGpuTest {
         });
     }
 
+    @Test void fullReceiverKeepsItsOnlyShadowAcrossAFractionalWitness(){
+        withReceiver(true,9,Set.of("CUTOUT_WITNESSES"),true,false,()->{
+            int fog=glCreateBuffers();glNamedBufferData(fog,new float[64],GL_STATIC_DRAW);
+            glBindBufferBase(GL_UNIFORM_BUFFER,DisplayShaderLayout.BLOCKS.indexOf("Fog"),fog);
+            texture("NativeSampler",9,1,1,1,1);texture("ReceiverMaterialSampler",9,0,0,0,0);
+            int depth=texture("DepthSampler",9,.02f,0,0,0);
+            int motion=texture("ReceiverMotionSampler",9,0,-1023,SHEET_TAG,DARK_UV2);
+            int planes=texture("ReceiverPlaneSampler",3,0,0,0,0);
+            put(planes,1,1,0,0,.02f,.02f);
+            texture("InSampler",3,.42f,.42f,.42f,1);texture("PenumbraSampler",3,-1,0,0,0);
+            texture("IndirectSampler",3,0,0,0,0);
+            int[] heads=new int[4+81+1];heads[0]=heads[1]=9;
+            int header=layerBuffer(4,heads),nodes=layerBuffer(5,new int[12]);
+            assertEquals(.42f,directAt(3,4)[0],.001f);
+            // The tap at (4,4) now sees the rear solid in the G-buffer. The same
+            // front sheet survives in the immutable list until owner publication.
+            put(depth,4,4,.01f,0,0,0);put(motion,4,4,0,1023,SHEET_TAG,DARK_UV2);
+            assertEquals(1f,directAt(3,4)[0],.001f);
+            heads[4+40]=0x1000001;heads[2]=1;heads[85]=1;
+            glNamedBufferSubData(header,0,heads);
+            for(int alpha:new int[]{247,245,128,32,0}){
+                glNamedBufferSubData(nodes,0,new int[]{0,Float.floatToRawIntBits(.02f),alpha<<24,0,SHEET_GEOMETRY,SHEET_LIGHT});
+                double t=Math.min(1,(2./3)*(alpha/255.)/.4);
+                assertEquals(1-.58*t*t*(3-2*t),directAt(3,4)[0],.002,"coverage="+alpha);
+            }
+            for(int[] mismatch:new int[][]{{0,Float.floatToRawIntBits(.03f),-1,0,SHEET_GEOMETRY,SHEET_LIGHT},
+                    {0,Float.floatToRawIntBits(.02f),-1,0,SHEET_GEOMETRY,SHEET_LIGHT+1},
+                    {0,Float.floatToRawIntBits(.01f),-1,0,SHEET_GEOMETRY,SHEET_LIGHT}}){
+                glNamedBufferSubData(nodes,0,mismatch);assertEquals(1f,directAt(3,4)[0],.001f);
+            }
+        });
+    }
+
     @Test void aNinthWitnessIsUsableOnlyIfItWinsItsCoplanarTie(){
         withReceiver(true,3,Set.of("CUTOUT_LAYERS"),true,false,()->{
             int fog=glCreateBuffers();glNamedBufferData(fog,new float[64],GL_STATIC_DRAW);

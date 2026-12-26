@@ -153,9 +153,9 @@ final class CutoutLayers {
                 .withColorTargetState(1,new ColorTargetState(Optional.empty(),GpuFormat.RGBA8_UNORM,ColorTargetState.WRITE_ALL))
                 .withColorTargetState(2,new ColorTargetState(Optional.empty(),GpuFormat.RGBA16_FLOAT,ColorTargetState.WRITE_ALL));
     }
-    static void draw(RenderPass pass){
+    static void draw(RenderPass pass,boolean layers){
         bind();
-        try{pass.draw(6*tiles,1,0,0);}
+        try{pass.draw(layers?6*tiles:3,1,0,0);}
         finally{release();}
     }
     // Lighting can read witnesses in other pixels (including outside an active
@@ -174,7 +174,7 @@ final class CutoutLayers {
                 .withColorAttachment(TerrainDiffuseReceiver.current()).withColorAttachment(TerrainDiffuseReceiver.motion()).withDepthAttachment(depth);
         try(var pass=encoder.createRenderPass(descriptor.withRenderArea(new RenderPass.RenderArea(0,0,size[0],size[1])))){
             pass.setPipeline(owners);
-            draw(pass);
+            draw(pass,true);
         }
         pending=spillDirty=false;
     }
@@ -201,7 +201,7 @@ final class CutoutLayers {
             pass.bindTexture("DepthSampler",target.getDepthTextureView(),nearest);
             pass.bindTexture("ReceiverMaterialSampler",TerrainDiffuseReceiver.current(),nearest);
             pass.bindTexture("ReceiverMotionSampler",TerrainDiffuseReceiver.motion(),nearest);
-            draw(pass);
+            draw(pass,true);
         }
         pending=spillDirty=false;
     }

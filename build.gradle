@@ -66,7 +66,7 @@ loom.runs.configureEach {
     }
     if (project.hasProperty('shadowScale')) {
         def scale = project.property('shadowScale').toString().toInteger()
-        if (!(scale in 1..5)) throw new GradleException('shadowScale must be between 1 and 5')
+        if (!(scale in 1..4)) throw new GradleException('shadowScale must be between 1 and 4')
         vmArg "-Dmcvulkanrt.shadowScale=${scale}"
     }
     if (project.hasProperty('timeoutMs')) {

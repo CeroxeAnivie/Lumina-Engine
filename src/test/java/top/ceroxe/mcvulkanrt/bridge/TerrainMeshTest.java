@@ -11,14 +11,25 @@ import org.lwjgl.system.MemoryUtil;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TerrainMeshTest {
-    @Test void partialOrSkewedFacesRetainTheirActualGaps() {
+    @Test void rayFacesRetainSharedEndpointsAndExposedSilhouettes() {
         for (float[] face : new float[][]{
+                {3,7,5, 4,7,5, 4,7,4, 3,7,4, 4,7,5, 5,7,5, 5,7,4, 4,7,4},
+                {3,7,5, 4,7,5, 4,7,4, 3,7,4},
                 {0,0,0, 0,.5f,0, 1,.5f,0, 1,0,0},
                 {0,0,0, 0,1,0, 1,1,0, 1,0,.0625f},
                 {0,0,0, 1,1,0, 1,1,0, 1,0,0}}) {
-            float[] before = face.clone();
-            TerrainRayEdges.overlapUnitFace(face, 0);
-            assertArrayEquals(before, face);
+            int count=face.length/3;
+            try(var buffer=new ByteBufferBuilder(count*28)){
+                long base=buffer.reserve(count*28);MemoryUtil.memSet(base,0,count*28);
+                for(int i=0;i<face.length;i++)MemoryUtil.memPutFloat(base+i/3*28L+i%3*4L,face[i]);
+                try(var data=new MeshData(buffer.build(),new MeshData.DrawState(DefaultVertexFormat.BLOCK,
+                        count,count/4*6,PrimitiveTopology.QUADS,IndexType.SHORT))){
+                    var mesh=TerrainMesh.copy(data,false);
+                    float[] ray=new float[face.length];mesh.shadowPositions().get(ray);
+                    assertArrayEquals(face,ray);
+                    if(count==4&&face[0]==3)assertTrue(160+mesh.maxX<164.00041, "parallel ray outside slab");
+                }
+            }
         }
     }
 

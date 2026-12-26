@@ -41,6 +41,7 @@ public final class ShadowPresenter implements AutoCloseable {
     private static final boolean FLOAT_GAIN=LIGHTING_ENCODING==NativeLightingPlan.Encoding.HDR_FLOAT16;
     public static final boolean SUPPORTS_RECEIVER=!SPECULAR_DIAGNOSTIC;
     public static final boolean SUPPORTS_OPTICAL_DIFFUSE=FLOAT_GAIN&&SUPPORTS_RECEIVER;
+    private enum Coverage { NONE, WITNESSES, LAYERS }
     private static final RenderPipeline[] PIPELINES=compositePipelines();
     private static final RenderPipeline[] INLINE_RECEIVER_PIPELINES=inlineReceiverPipelines();
     private static RenderPipeline[] compositePipelines(){
@@ -52,29 +53,33 @@ public final class ShadowPresenter implements AutoCloseable {
             if(identity&&!opticalDiffuse)continue;
             if(mineralOnly && (opticalDiffuse || SPECULAR_DIAGNOSTIC)) continue;
             if(!opticalDiffuse||SUPPORTS_RECEIVER)
-                pipelines[key]=compositePipeline(specular,penumbra,opticalDiffuse,mineralOnly,0,false,false,identity);
+                pipelines[key]=compositePipeline(specular,penumbra,opticalDiffuse,mineralOnly,0,false,Coverage.NONE,identity);
         }
         return pipelines;
     }
     private static RenderPipeline[] inlineReceiverPipelines(){
         var pipelines=new RenderPipeline[4];
         if(SUPPORTS_RECEIVER)for(int key=0;key<pipelines.length;key++)
-            pipelines[key]=compositePipeline((key&1)!=0,(key&2)!=0,true,false,0,true,false,false);
+            pipelines[key]=compositePipeline((key&1)!=0,(key&2)!=0,true,false,0,true,Coverage.NONE,false);
         return pipelines;
     }
     private static final RenderPipeline[] COVERAGE_PIPELINES=new RenderPipeline[32];
     private static final RenderPipeline[] INLINE_COVERAGE_PIPELINES=new RenderPipeline[4];
-    private static RenderPipeline coveragePipeline(int key,boolean inlineReceiver){
+    private static final RenderPipeline[] WITNESS_PIPELINES=new RenderPipeline[32];
+    private static RenderPipeline coveragePipeline(int key,boolean inlineReceiver,boolean layers){
         var pipelines=inlineReceiver?INLINE_COVERAGE_PIPELINES:COVERAGE_PIPELINES;
+        if(!layers)pipelines=WITNESS_PIPELINES;
         int index=inlineReceiver?key&3:key;
         var p=pipelines[index];
         if(p==null){
             boolean specular=(key&1)!=0,penumbra=(key&2)!=0,opticalDiffuse=(key&4)!=0;
-            p=pipelines[index]=compositePipeline(specular,penumbra,opticalDiffuse,(key&8)!=0,0,inlineReceiver,true,(key&16)!=0);
+            p=pipelines[index]=compositePipeline(specular,penumbra,opticalDiffuse,(key&8)!=0,0,inlineReceiver,
+                    layers?Coverage.LAYERS:Coverage.WITNESSES,(key&16)!=0);
         }
         return p;
     }
-    private static RenderPipeline compositePipeline(boolean specular,boolean penumbra,boolean opticalDiffuse,boolean mineralOnly,int trace,boolean inlineReceiver,boolean layers,boolean identity){
+    private static RenderPipeline compositePipeline(boolean specular,boolean penumbra,boolean opticalDiffuse,boolean mineralOnly,int trace,boolean inlineReceiver,Coverage coverage,boolean identity){
+        boolean layers=coverage==Coverage.LAYERS,witnesses=coverage==Coverage.WITNESSES;
         var bindings=BindGroupLayout.builder().withSampler("InSampler").withSampler("DepthSampler").withSampler("NativeSampler")
                 .withSampler("DirectRefinementSampler")
                 .withUniform("Fog", UniformType.UNIFORM_BUFFER).withUniform("OpticalFrame", UniformType.UNIFORM_BUFFER);
@@ -90,13 +95,14 @@ public final class ShadowPresenter implements AutoCloseable {
             pipeline.withShaderDefine("RECEIVER_IDENTITY");
         }
         if(layers)pipeline.withShaderDefine("CUTOUT_LAYERS");
+        if(witnesses)pipeline.withShaderDefine("CUTOUT_WITNESSES");
         if(trace!=0)pipeline.withShaderDefine("RECEIVER_TRACE",trace);
         if(mineralOnly)pipeline.withShaderDefine("MINERAL_RECEIVER");
         if(inlineReceiver)pipeline.withShaderDefine("INLINE_RECEIVER_PLANE");
         return pipeline
             .withLocation(Identifier.fromNamespaceAndPath("mcvulkanrt", "pipeline/terrain_shadow"+(specular?"_specular":"")
                     +(penumbra?"_penumbra":"")+(opticalDiffuse?"_optical_diffuse":"")+(mineralOnly?"_mineral":"")+(trace==0?"":"_trace"+trace)+(inlineReceiver?"_inline_receiver":"")
-                    +(layers?"_layers":"")+(identity?"_identity":"")))
+                    +(layers?"_layers":witnesses?"_witnesses":"")+(identity?"_identity":"")))
             .withVertexShader(Identifier.fromNamespaceAndPath("mcvulkanrt",layers?"core/cutout_tiles":"core/screenquad"))
             .withFragmentShader(Identifier.fromNamespaceAndPath("mcvulkanrt", "core/terrain_shadow"))
             .withShaderDefine("DEBUG_SPECULAR",SPECULAR_DIAGNOSTIC?1:0)
@@ -548,11 +554,12 @@ public final class ShadowPresenter implements AutoCloseable {
         static final String[] EXTRA={"grid","screen","gain-r","gain-g","gain-b","bilinear","match","weighted","edge","lighting","specular","indirect",
                 "surface","support","identity","mapping","validity"};
         static final String[] STAGES={"01h-base-gain-weight","01i-final-gain-path","01j-four-taps","01k-support-ring","01l-anchor"};
-        static final RenderPipeline[][] pipelines=new RenderPipeline[STAGES.length][8];
-        static RenderPipeline pipeline(int plane,boolean spec,boolean pen,boolean identity){
-            int k=(spec?1:0)|(pen?2:0)|(identity?4:0);
+        static final RenderPipeline[][] pipelines=new RenderPipeline[STAGES.length][16];
+        static RenderPipeline pipeline(int plane,boolean spec,boolean pen,boolean identity,boolean witnesses){
+            int k=(spec?1:0)|(pen?2:0)|(identity?4:0)|(witnesses?8:0);
             var p=pipelines[plane-1][k];
-            if(p==null)p=pipelines[plane-1][k]=compositePipeline(spec,pen,true,false,plane,false,false,identity);
+            if(p==null)p=pipelines[plane-1][k]=compositePipeline(spec,pen,true,false,plane,false,
+                    witnesses?Coverage.WITNESSES:Coverage.NONE,identity);
             return p;
         }
     }
@@ -587,9 +594,14 @@ public final class ShadowPresenter implements AutoCloseable {
             boolean identity=identityValid&&opticalDiffuse!=null&&!inlineReceiver;
             int signals=(useSpecular?1:0)|(penumbraValid?2:0);
             int key=signals|(opticalDiffuse!=null?4:0)|(mineralOnly?8:0)|(identity?16:0);
-            var pipeline=layers?coveragePipeline(key,inlineReceiver)
+            // Only a non-aligned resolve needs neighbours. The lists are still
+            // immutable here; the subsequent layer draw publishes the owners.
+            boolean witnesses=!layers&&opticalDiffuse!=null&&!inlineReceiver
+                    &&(mask.getWidth(0)!=target.width||mask.getHeight(0)!=target.height)
+                    &&CutoutLayers.pending(target.width,target.height);
+            var pipeline=trace!=0?ReceiverTrace.pipeline(trace,useSpecular,penumbraValid,identity,witnesses)
+                    :layers||witnesses?coveragePipeline(key,inlineReceiver,layers)
                     :inlineReceiver?INLINE_RECEIVER_PIPELINES[signals]
-                    :trace!=0?ReceiverTrace.pipeline(trace,useSpecular,penumbraValid,identity)
                     :PIPELINES[key];
             pass.setPipeline(pipeline);
             pass.setUniform("Fog", RenderSystem.getShaderFog());
@@ -611,7 +623,7 @@ public final class ShadowPresenter implements AutoCloseable {
             }
             if(layers || opticalDiffuse!=null)pass.bindTexture("ReceiverMotionSampler",TerrainDiffuseReceiver.motion(),sampler);
             if(layers || opticalDiffuse!=null || mineralOnly)pass.bindTexture("ReceiverMaterialSampler",TerrainDiffuseReceiver.current(),sampler);
-            if(layers)CutoutLayers.draw(pass);else pass.draw(3, 1, 0, 0);
+            if(layers||witnesses)CutoutLayers.draw(pass,layers);else pass.draw(3, 1, 0, 0);
             if(trace==0 && (WorldFrameCapture.requested() || TRACE_DRAWS && tracedDraws<32)
                     && output.texture()==target.getColorTexture()){
                 tracedDraws++;
