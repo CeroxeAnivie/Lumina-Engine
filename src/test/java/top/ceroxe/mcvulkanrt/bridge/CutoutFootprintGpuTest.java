@@ -778,6 +778,38 @@ class CutoutFootprintGpuTest {
         });
     }
 
+    @Test void segmentVisibilityRetainsAnUnbrokenShadowAcrossASpriteSeam(){
+        withReceiver(true,16,()->{
+            int buffer=glGetIntegeri(GL_UNIFORM_BUFFER_BINDING,DisplayShaderLayout.BLOCKS.indexOf("OpticalFrame"));
+            glNamedBufferSubData(buffer,224,new float[]{.6f,.6f,.6f,0});
+            int[] table=new int[256];
+            for(int i=0;i<256;i++)table[i]=(i/16)*0x111111;
+            glNamedBufferSubData(buffer,240,table);
+            int planes=texture("ReceiverPlaneSampler",4,0,0,.02f,.02f);
+            float other=Float.float16ToFloat((short)0x402);
+            int motion=texture("ReceiverMotionSampler",16,0,1023,other,2);
+            texture("IndirectSampler",4,0,0,0,0);
+            int gain=texture("InSampler",4,.1f,.8f,.2f,1);
+            int links=texture("PenumbraSampler",4,-1,0,0,0);
+            put(motion,8,7,0,1023,SHEET_TAG,2);
+            // No RGB witness is valid, but the entire sheet reports occlusion.
+            assertArrayEquals(new float[]{.4f,.4f,.4f,29},directAt(8,7),.0001f);
+            // One valid row has a small bilinear weight; the same measured
+            // shadow on the other row must not turn that into white light.
+            for(int x=5;x<=11;x++)for(int y=5;y<=7;y++)put(motion,x,y,0,1023,SHEET_TAG,2);
+            for(int x=1;x<=2;x++)put(gain,x,2,.4f,.4f,.4f,1);
+            assertEquals(.4f,directAt(8,6)[0],.0001f);
+            glClearTexImage(motion,0,GL_RGBA,GL_FLOAT,new float[]{0,1023,other,2});
+            put(motion,8,7,0,1023,SHEET_TAG,2);
+            glClearTexImage(planes,0,GL_RGBA,GL_FLOAT,new float[]{0,0,.04f,.04f});
+            assertEquals(1,directAt(8,7)[0],.0001f,"different depth cannot lend visibility");
+            glClearTexImage(planes,0,GL_RGBA,GL_FLOAT,new float[]{0,0,.02f,.02f});
+            glClearTexImage(links,0,GL_RGBA,GL_FLOAT,new float[]{0,0,0,0});
+            put(links,1,1,-1,0,0,0);
+            assertEquals(1,directAt(8,7)[0],.0001f,"an isolated sample cannot certify a sheet");
+        });
+    }
+
     @Test void shortLinksNeedTwoMeasuredCrossingsAndAnUnbrokenFootprint(){
         withReceiver(true,16,()->{
             texture("ReceiverPlaneSampler",4,0,0,.02f,.02f);

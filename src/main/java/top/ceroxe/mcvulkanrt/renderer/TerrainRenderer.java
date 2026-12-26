@@ -445,13 +445,17 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
             signals.add(NativeLightingPlan.Signal.NORMAL_DISTANCE);
             if(coarse)signals.add(NativeLightingPlan.Signal.RECEIVER_IDENTITY);
         }
-        if(samples==0&&ShadowPresenter.SUPPORTS_RECEIVER&&REFINE_RELIEF&&ShadowSampling.canRefineDirect(width,height,viewportWidth,viewportHeight)&&BlockAtlas.hasMappedMaterials()){
+        boolean contours=coarse&&ShadowPresenter.SUPPORTS_RECEIVER&&RenderSettings.SHADOW_RECONSTRUCTION.enabled()&&RenderSettings.SUN_PENUMBRA.enabled();
+        // Visibility can lose its receiving plane at an ordinary depth edge,
+        // even without a relief texture. The same bounded atlas serves both.
+        boolean directional=contours&&(sun.weight()>0||moon!=null&&moon.weight()>0);
+        if(samples==0&&ShadowPresenter.SUPPORTS_RECEIVER&&ShadowSampling.canRefineDirect(width,height,viewportWidth,viewportHeight)
+                &&(directional||REFINE_RELIEF&&BlockAtlas.hasMappedMaterials())){
             signals.add(NativeLightingPlan.Signal.DIRECT_GAIN_REFINEMENT);
             signals.add(NativeLightingPlan.Signal.NORMAL_DISTANCE);
         }
         if(RenderSettings.DIRECTIONAL_SPECULAR.enabled())signals.add(NativeLightingPlan.Signal.DIRECTIONAL_SPECULAR);
-        if(coarse&&ShadowPresenter.SUPPORTS_RECEIVER&&RenderSettings.SHADOW_RECONSTRUCTION.enabled()&&RenderSettings.SUN_PENUMBRA.enabled())
-            signals.add(NativeLightingPlan.Signal.DIRECT_SHADOW_CONTOURS);
+        if(contours)signals.add(NativeLightingPlan.Signal.DIRECT_SHADOW_CONTOURS);
         if(cameraMaySeeOptics&&RenderSettings.DIELECTRIC_RADIANCE.enabled()){
             signals.add(NativeLightingPlan.Signal.DIELECTRIC_RADIANCE);
             if(RenderSettings.DIELECTRIC_REFINEMENT.enabled()

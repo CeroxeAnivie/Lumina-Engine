@@ -208,6 +208,8 @@ LightingEvidence resolveSurface(SurfaceDescriptor s,ivec2 grid,ivec2 screen){
             }else result.direct=contourGain(f,result.direct,anchor,position,vec2(grid)/vec2(screen),result.mass.x);
             if(abs(f.contour[0].r)==1.5 && (any(greaterThan(f.contour[0].ba,vec2(0.))) || any(lessThan(f.support,vec4(1.)))))
                 result.direct=resolveSegmentShadow(s,f,result.direct,grid,screen,fraction);
+            else if(result.mass.x<.4 && (packet.r== -1. || packet.r==0.))
+                result.direct=sheetShadow(s,f,result.direct,grid,screen,fraction,result.mass.x);
 #if RECEIVER_TRACE
             traceAnchor=vec4(vec2(anchor),float(f.support[k]>0.),f.support[k]);
 #endif

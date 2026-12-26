@@ -21,6 +21,55 @@ vec3 blockedResponse(vec2 levels){
     if(sky.z!=sky.x)after.z=hostAt(vec2(levels.x,sky.z)).z;
     return mix(vec3(1.),after/max(before,vec3(1.e-6)),greaterThan(before,vec3(0.)));
 }
+// A sprite mismatch invalidates RGB, not a measured occlusion on the same
+// opaque sheet. Keep the full depth, normal and intervening coverage tests.
+float visibilitySupport(SurfaceDescriptor s,ivec2 tap,ivec2 grid,ivec2 screen){
+    if(!inside(tap,grid))return 0.;
+    vec4 sheet=loadReceiverPlane(tap);
+    if(!finite4(sheet)||!(sheet.w>0.&&sheet.w<=1.))return 0.;
+    float q=planeSupport(sheet,s.rest,2./vec2(screen));
+    if(!(q>0.))return 0.;
+    vec3 normal=(vec4(sheet.xy,-1.,sheet.z)*ClipFromWorldVector).xyz;
+    if(!(abs(dot(normal,receiverSheet(s.packet.rg)))>.99975*length(normal)))return 0.;
+    vec2 ndc=(vec2(tap)+.5)/vec2(grid)*vec2(2.,-2.)+vec2(-1.,1.);
+    return continuousSupport(s,sheet,ndc,screen,gl_FragCoord.xy,q,true);
+}
+// No edge is required when independent neighbours all report shadow. Restore
+// only the unsupported portion; never normalize a lone tap or transfer its RGB.
+vec3 sheetShadow(SurfaceDescriptor s,DirectFootprint f,vec3 coarse,ivec2 grid,ivec2 screen,vec2 uv,float mass){
+    if(EvidenceFlags.z!=0 || !(PrimaryDimming.z>0.) || s.coverage!=1. || s.packet.y<=0. ||
+       s.packet.a<0. || !staticReceiver(s.packet.rg) || s.packet.r==POINT_MASK_GAP ||
+       s.packet.b<=0. || receiverTag(s.packet)==0u)return coarse;
+    float total=0.,count=0.,nativeCount=0.;
+    vec3 nativeSum=vec3(0.);
+    for(int i=0;i<4;i++){
+        vec4 e=f.contour[i];
+        if(e.r!= -1.){
+            if(f.support[i]>0. || e.r==1. || abs(e.r)==1.5)return coarse;
+            continue;
+        }
+        float q=f.support[i];
+        if(q>0.){nativeSum+=q*f.gain[i];nativeCount+=q;}
+        if(q<1.)q=visibilitySupport(s,f.base+ivec2(i&1,i>>1),grid,screen);
+        vec2 w=mix(1.-uv,uv,vec2(i&1,i>>1));
+        float contribution=q*w.x*w.y;
+        total+=contribution;count+=q;
+    }
+    // Require more than one geometrically independent witness. The spatial
+    // mass and corroboration are continuous even at a grid-centre crossing.
+    float confidence=evidenceSupport(total)*smoothstep(1.,2.,count);
+    float missing=max(0.,confidence-evidenceSupport(mass));
+    if(!(missing>0.))return coarse;
+    vec2 light=receiverLight(s.packet);
+    if(light.y<=0.||light.x>=15.)return coarse;
+    PATH(29)
+    // Two agreeing, material-qualified samples along a seam can determine
+    // the local level even when the perpendicular bilinear mass vanishes.
+    // Their amplitude is still bounded by independent visibility support.
+    vec3 response=blockedResponse(light);
+    response=mix(response,nativeSum/max(nativeCount,1.e-6),smoothstep(1.,2.,nativeCount));
+    return coarse+missing*(response-vec3(1.));
+}
 // Require two parallel measured profiles on the same continuous opaque
 // sheet. Saddle points, broken edges and partial layers retain normal resolve.
 float segmentShadow(vec4 a,vec4 b,int axis,vec2 uv,vec2 pixel){
@@ -66,13 +115,7 @@ vec3 resolveSegmentShadow(SurfaceDescriptor s,DirectFootprint f,vec3 coarse,ivec
         else{high+=weight*f.gain[i];litMass+=weight;}
         if(f.support[i]==1.)continue;
         ivec2 tap=f.base+ivec2(i&1,i>>1);
-        vec4 plane=loadReceiverPlane(tap);
-        if(!finite4(plane)||!(plane.w>0.&&plane.w<=1.))return coarse;
-        vec3 n=(vec4(plane.xy,-1.,plane.z)*ClipFromWorldVector).xyz;
-        if(!(abs(dot(n,receiverSheet(s.packet.rg)))>.99975*length(n)))return coarse;
-        support=min(support,planeSupport(plane,s.rest,2./vec2(screen)));
-        vec2 tapNdc=(vec2(tap)+.5)/vec2(grid)*vec2(2.,-2.)+vec2(-1.,1.);
-        support=continuousSupport(s,plane,tapNdc,screen,gl_FragCoord.xy,support,true);
+        support=min(support,visibilitySupport(s,tap,grid,screen));
         if(!(support>0.))return coarse;
     }
     // Prefer the native endpoint when present. A missing dark endpoint

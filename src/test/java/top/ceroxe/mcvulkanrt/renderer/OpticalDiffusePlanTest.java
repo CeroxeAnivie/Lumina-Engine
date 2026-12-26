@@ -64,10 +64,20 @@ class OpticalDiffusePlanTest {
 
     @Test void pixelAlignedLightingReservesThePlanesNativeActuallyPublishes() {
         var plan=TerrainRenderer.directPlan(2560,1494,2560,1494,EnvironmentState.neutral(),null,0,true,true,HDR_FLOAT16);
+        assertFalse(plan.signals().contains(NativeLightingPlan.Signal.DIRECT_GAIN_REFINEMENT));
         assertTrue(plan.signals().contains(DIELECTRIC_RADIANCE));
         assertFalse(plan.signals().contains(DIELECTRIC_REFINEMENT));
         assertTrue(plan.signals().contains(INDIRECT_DIFFUSE));
         assertTrue(plan.signals().contains(NORMAL_DISTANCE));
+    }
+
+    @Test void coarseDirectionalBreaksCanRequestEvidenceWithoutMappedMaterials() {
+        var moon=new NativeLightingPlan.Directional(0,1,0,1,1,1,1);
+        for(int width:new int[]{640,854,1280}){
+            var plan=TerrainRenderer.directPlan(width,747,2560,1494,EnvironmentState.neutral(),moon,0,false,false,HDR_FLOAT16,0);
+            assertTrue(plan.signals().contains(NativeLightingPlan.Signal.DIRECT_SHADOW_CONTOURS));
+            assertTrue(plan.signals().contains(NativeLightingPlan.Signal.DIRECT_GAIN_REFINEMENT));
+        }
     }
 
     @Test void refinementRequiresAJobThatFitsTheAtlasAndViewportBudgets() {
