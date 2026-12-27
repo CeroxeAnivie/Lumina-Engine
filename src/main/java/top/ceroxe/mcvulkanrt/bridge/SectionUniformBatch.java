@@ -18,7 +18,8 @@ public final class SectionUniformBatch {
     // This marker is never uploaded; the real section values live in inputs.
     public static final ChunkSectionInfo STAGED_INFO = new ChunkSectionInfo(VIEW_MARKER, 0, 0, 0, 0, 0, 0);
     private static final int SIZE = DynamicUniforms.CHUNK_SECTION_UBO_SIZE;
-    // ChunkSectionInfo.write: mat4, float, ivec2, ivec3. Leave both std140 padding gaps untouched.
+    // ChunkSectionInfo.write: mat4, float, ivec2, ivec3. Owner variants alone
+    // consume the unused word between visibility and atlas extent.
     private static final int VISIBILITY = 64, ATLAS = 72, ORIGIN = 80;
     private static final int ROW_WORDS = 4;
     private final ByteBuffer viewBytes = ByteBuffer.allocateDirect(VISIBILITY).order(ByteOrder.nativeOrder());
@@ -58,6 +59,7 @@ public final class SectionUniformBatch {
         int source = index * ROW_WORDS, target = destination.position();
         destination.put(target, viewBytes, 0, VISIBILITY);
         destination.putInt(target + VISIBILITY, sections[source + 3]);
+        if(VisibleSurfaceHints.ENABLED&&TerrainBridge.capturesVisibleSurface())destination.putInt(target+68,RasterOwnerTable.drawBase(index));
         destination.putInt(target + ATLAS, atlasWidth).putInt(target + ATLAS + 4, atlasHeight);
         destination.putInt(target + ORIGIN, sections[source]).putInt(target + ORIGIN + 4, sections[source + 1])
                 .putInt(target + ORIGIN + 8, sections[source + 2]);

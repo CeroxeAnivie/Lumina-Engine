@@ -6,6 +6,10 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import com.mojang.blaze3d.systems.RenderPass;
+import com.mojang.blaze3d.systems.CommandEncoder;
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.buffers.GpuBufferSlice;
+import com.mojang.blaze3d.textures.GpuTextureView;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
 import top.ceroxe.mcvulkanrt.benchmark.ShadowPathComparison;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -20,6 +24,25 @@ abstract class BenchmarkShadowPassTimingMixin {
     @Unique private static final boolean ENABLED=ComponentTiming.ENABLED&&Boolean.getBoolean("mcvulkanrt.glShadowPassTiming");
     @Unique private SampledGlPassTimer[] mcvulkanrt$reconstructionTimer=new SampledGlPassTimer[2];
     @Unique private SampledGlPassTimer[] mcvulkanrt$compositeTimer=new SampledGlPassTimer[2];
+    @Unique private long mcvulkanrt$drawStart;
+    @Unique private static final String LIGHT_DRAW="drawLighting(Lcom/mojang/blaze3d/systems/CommandEncoder;Lcom/mojang/blaze3d/pipeline/RenderTarget;Lcom/mojang/blaze3d/textures/GpuTextureView;Lcom/mojang/blaze3d/textures/GpuTextureView;ZLcom/mojang/blaze3d/textures/GpuTextureView;Lcom/mojang/blaze3d/buffers/GpuBufferSlice;IZZ)V";
+
+    @Inject(method=LIGHT_DRAW,at=@At("HEAD"))
+    private void mcvulkanrt$beginLighting(CommandEncoder encoder,RenderTarget target,GpuTextureView output,GpuTextureView input,
+            boolean specular,GpuTextureView diffuse,GpuBufferSlice camera,int trace,boolean inline,boolean layers,CallbackInfo ci){
+        if(!ENABLED||trace!=0)return;
+        int i=layers?1:0;
+        if(mcvulkanrt$compositeTimer[i]==null)mcvulkanrt$compositeTimer[i]=new SampledGlPassTimer(layers?"gpu.gl.coverageLayers":"gpu.gl.opaqueLighting");
+        mcvulkanrt$compositeTimer[i].begin();
+        mcvulkanrt$drawStart=ComponentTiming.start();
+    }
+    @Inject(method=LIGHT_DRAW,at=@At("RETURN"))
+    private void mcvulkanrt$endLighting(CommandEncoder encoder,RenderTarget target,GpuTextureView output,GpuTextureView input,
+            boolean specular,GpuTextureView diffuse,GpuBufferSlice camera,int trace,boolean inline,boolean layers,CallbackInfo ci){
+        if(!ENABLED||trace!=0)return;
+        ComponentTiming.end(layers?"delivery.coverageLayers":"delivery.opaqueLighting",mcvulkanrt$drawStart);
+        mcvulkanrt$compositeTimer[layers?1:0].end();
+    }
 
     @Redirect(method="composite",at=@At(value="INVOKE",target="Lcom/mojang/blaze3d/systems/RenderPass;setPipeline(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)V",ordinal=0))
     private void mcvulkanrt$comparisonPipeline(RenderPass pass,RenderPipeline pipeline){

@@ -7,6 +7,7 @@ import java.util.List;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.system.MemoryStack;
 import top.ceroxe.mcvulkanrt.diagnostics.ComponentTiming;
+import top.ceroxe.mcvulkanrt.diagnostics.LightingContractTrace;
 import top.ceroxe.rt.renderer.api.*;
 import static top.ceroxe.rt.renderer.api.NativeLightingPlan.Signal.*;
 import static org.lwjgl.opengl.GL45C.*;
@@ -42,28 +43,24 @@ public final class LightingFrameCopy implements AutoCloseable {
     private boolean closed;
 
     private static int bit(NativeLightingPlan.Signal signal){return 1<<signal.ordinal();}
+    private static IllegalArgumentException badLayout(LightingFrameLease.Frame frame,String reason){
+        if(LightingContractTrace.ENABLED)LightingContractTrace.record("validate-layout",frame,false,reason);
+        return new IllegalArgumentException(reason);
+    }
     /** Metadata only: also used on the producer thread before transferring CPU ownership. */
     public static int validateLayout(LightingFrameLease.Frame frame){
-        if(frame.width()<=0||frame.height()<=0||frame.generation()==0||frame.fenceHandle()==0
+        if(frame.width()<=0||frame.height()<=0||frame.width()>16384||frame.height()>16384
+                ||frame.generation()==0||frame.fenceHandle()==0
                 ||(frame.readyValue()&1L)==0||frame.completionValue()==0||frame.completionValue()!=frame.readyValue()+1
                 ||frame.clock()==null||frame.encoding()==NativeLightingPlan.Encoding.COMPACT_UNORM8)
-            throw new IllegalArgumentException("Invalid shared lighting layout or fence pair");
-        long pixels=(long)frame.width()*frame.height();
+            throw badLayout(frame,"Invalid shared lighting layout or fence pair");
         int received=0;
         for(var plane:frame.planes()){
-            var signal=java.util.Objects.requireNonNull(plane.signal());
-            if((received&bit(signal))!=0)throw new IllegalArgumentException("Duplicate lighting plane: "+signal);
+            var signal=plane.signal();
+            if(signal==null||!plane.fits(frame.width(),frame.height(),frame.encoding()))
+                throw badLayout(frame,"Invalid shared lighting allocation: "+signal);
+            if((received&bit(signal))!=0)throw badLayout(frame,"Duplicate lighting plane: "+signal);
             received|=bit(signal);
-            var expected=switch(signal){
-                case DIRECT_GAIN,INDIRECT_DIFFUSE -> frame.encoding()==NativeLightingPlan.Encoding.HDR_FLOAT16
-                        ?LightingFrameLease.Format.RGBA16_FLOAT:LightingFrameLease.Format.RGBA8_UNORM;
-                case RECEIVER_IDENTITY -> LightingFrameLease.Format.RGBA32_UINT;
-                case NORMAL_DISTANCE,DIELECTRIC_RADIANCE,DIELECTRIC_REFINEMENT,DIRECT_GAIN_REFINEMENT -> LightingFrameLease.Format.RGBA32_FLOAT;
-                case DIRECT_SHADOW_CONTOURS,SUN_SHADOW_PENUMBRA,DIRECTIONAL_SPECULAR -> LightingFrameLease.Format.RGBA16_FLOAT;
-            };
-            int bytes=switch(expected){case RGBA32_UINT,RGBA32_FLOAT -> 16;case RGBA16_FLOAT -> 8;case RGBA8_UNORM -> 4;};
-            if(plane.format()!=expected||plane.memoryHandle()==0||plane.allocationBytes()/bytes<pixels)
-                throw new IllegalArgumentException("Invalid shared lighting allocation: "+signal);
         }
         boolean indirect=(received&bit(INDIRECT_DIFFUSE))!=0;
         if((received&bit(DIRECT_GAIN))==0
@@ -72,7 +69,7 @@ public final class LightingFrameCopy implements AutoCloseable {
                 ||(received&bit(DIRECT_SHADOW_CONTOURS))!=0&&(received&bit(SUN_SHADOW_PENUMBRA))!=0
                 ||indirect!=(frame.diffuseOutput()==NativeLightingPlan.DiffuseOutput.MATERIAL_INDEPENDENT)
                 ||indirect&&frame.encoding()!=NativeLightingPlan.Encoding.HDR_FLOAT16)
-            throw new IllegalArgumentException("Incompatible lighting planes at frame "+frame.sequence());
+            throw badLayout(frame,"Incompatible lighting planes at frame "+frame.sequence());
         return received;
     }
 
@@ -171,6 +168,7 @@ public final class LightingFrameCopy implements AutoCloseable {
                     glCopyImageSubData(imported.identity,GL_TEXTURE_2D,0,0,0,0,identity,GL_TEXTURE_2D,0,0,0,0,frame.width(),frame.height(),1);
                 }
                 check("Lighting plane copy");
+                if(LightingContractTrace.ENABLED)LightingContractTrace.record("copy-planes",frame,true,"queued");
                 if (OpticalDiagnostics.ENABLED) OpticalDiagnostics.indirectChain("shared-frame-copy-complete",
                         "sequence",frame.sequence(),"generation",frame.generation(),
                         "extent",frame.width()+"x"+frame.height(),"copiedGain",gain!=0,
@@ -178,6 +176,7 @@ public final class LightingFrameCopy implements AutoCloseable {
                         "copiedPlanes",frame.planes().stream().map(LightingFrameLease.Plane::signal).toList(),
                         "copiedIdentity",identity!=0,"glError",GL_NO_ERROR,"completionFenceValue",completion.value);
             } catch(RuntimeException|Error failure) {
+                if(LightingContractTrace.ENABLED)LightingContractTrace.record("copy-planes",frame,false,failure.getMessage());
                 if (OpticalDiagnostics.ENABLED) OpticalDiagnostics.indirectChain("shared-frame-copy-failed",
                         "sequence",frame.sequence(),"generation",frame.generation(),
                         "extent",frame.width()+"x"+frame.height(),"planes",frame.planes(),

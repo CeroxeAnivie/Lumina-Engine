@@ -9,6 +9,7 @@ import top.ceroxe.mcvulkanrt.MCVulkanRTClient;
 public final class WorldFrameCapture {
     private static final boolean PHOTON_ONLY = Boolean.getBoolean("mcvulkanrt.capturePhotonOnly");
     private static final boolean GRASS = Boolean.getBoolean("mcvulkanrt.grassStill") && Boolean.getBoolean("mcvulkanrt.debugReceiverTrace");
+    private static final boolean LIGHTING_REGRESSION=Boolean.getBoolean("mcvulkanrt.lightingRegression");
     private static final boolean PBR_DIAGNOSTICS = Boolean.getBoolean("mcvulkanrt.tracePbrReceiver");
     static final boolean NATIVE_EVIDENCE = Boolean.getBoolean("mcvulkanrt.traceNativeEvidence");
     private static final int EVENT_ROWS = Integer.getInteger("mcvulkanrt.tracePhotonRows",0);
@@ -23,7 +24,7 @@ public final class WorldFrameCapture {
     private static int seriesFrame;
     // Begin only on delivered frames. Limit automatic capture to a small, explicit ROI.
     static void delivered(CameraFrame camera,long sequence,long generation,long revision,long attributes,boolean reused){
-        if(SETTLED_CAPTURE){
+        if(SETTLED_CAPTURE||LIGHTING_REGRESSION){
             if(active==null)return;
         }else{
             if(LIGHTING_SERIES.isBlank()||active!=null||seriesFrame>=SERIES_LIMIT)return;
@@ -73,7 +74,11 @@ public final class WorldFrameCapture {
     }
     private static int glY(GpuTexture t){return t.getHeight(0)-REGION[1]-REGION[3];}
     public static void request(Path directory) { pending = directory; }
-    static void begin() { active = pending; pending = null; awaitingDisplay = null; }
+    static void begin() {
+        active = pending; pending = null; awaitingDisplay = null;
+        if(LIGHTING_REGRESSION&&active!=null&&(REGION.length!=4||(long)REGION[2]*REGION[3]>131072L||PHOTON_ONLY||BANK_MOTION))
+            throw new IllegalArgumentException("Lighting regression needs a full diagnostic route with photonRegion of at most 131072 pixels");
+    }
     public static void end() { active = null; }
     static boolean tracesWaterPath(){return WATER && active!=null;}
     static boolean grassFrame(){return GRASS && active!=null;}
@@ -150,7 +155,7 @@ public final class WorldFrameCapture {
     static void signal(String stage, GpuTexture texture) {
         if (active==null || texture==null)return;
         if(BANK_MOTION && !stage.startsWith("08b-") && !stage.startsWith("08c-"))return;
-        if((SETTLED_CAPTURE||!LIGHTING_SERIES.isBlank()||GRASS||PBR_DIAGNOSTICS||NATIVE_EVIDENCE&&!stage.equals("01a-direct-gain")) && REGION.length!=0){
+        if((SETTLED_CAPTURE||LIGHTING_REGRESSION||!LIGHTING_SERIES.isBlank()||GRASS||PBR_DIAGNOSTICS||NATIVE_EVIDENCE&&!stage.equals("01a-direct-gain")) && REGION.length!=0){
             if(!stage.startsWith("01")&&!stage.startsWith("02"))return;
             var c=TerrainBridge.cameraFrame();
             boolean top=stage.matches("01[a-g]-.*");

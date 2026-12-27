@@ -38,7 +38,8 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
     private final VisibleSurfaceHints surfaceHints=new VisibleSurfaceHints();
     private SurfaceReservation surfaceReservation;
     private record SurfaceReservation(TerrainFrame terrain,CameraFrame camera,
-            java.util.concurrent.CompletableFuture<Optional<VisibleSurfaceShadowTarget>> result) { }
+            java.util.concurrent.CompletableFuture<Optional<VisibleSurfaceShadowTarget>> result,
+            java.util.concurrent.CompletableFuture<VisibleSurfaceShadowTarget> ready) { }
     private long surfaceGeneration;
     private int surfaceWidth,surfaceHeight,surfaceGridWidth,surfaceGridHeight;
     private java.util.concurrent.CompletionStage<Void> nativeRetirement = java.util.concurrent.CompletableFuture.completedStage(null);
@@ -100,22 +101,29 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
         // The actual consumption boundary still verifies every input.
         if(pending!=null&&pending.belongsTo(terrain,camera))return;
         if(!readyForFrame(terrain,camera,0)||pending!=null)return;
-        if(hasPresented&&driver!=null&&surfaceHints.supported()&&!TerrainBridge.requiresCameraWaterMedium()){
+        if(hasPresented&&driver!=null&&RenderSettings.SHADOW_SCALE.value()>1&&surfaceHints.supported()&&TerrainDiffuseReceiver.ownerSupported()
+                &&!TerrainBridge.requiresCameraWaterMedium()&&!net.minecraft.client.Minecraft.getInstance().wireframe){
             int divisor=RenderSettings.SHADOW_SCALE.value();
             boolean aligned=divisor>1&&ShadowSampling.pixelAlignedTransmission(terrain.optics(),opticalDiffuseRequested(terrain));
             int w=ShadowSampling.extent(camera.width,divisor,aligned),h=ShadowSampling.extent(camera.height,divisor,aligned);
             setSurfaceExtent(camera,w,h);
             if(w!=camera.width||h!=camera.height){
                 var result=driver.reserveVisibleSurface(sequence+1,surfaceGeneration,camera.width,camera.height,w,h);
-                surfaceReservation=new SurfaceReservation(terrain,camera,result);
-                // Raster commands haven't run yet. Do not submit a frame using a
-                // previous receiver attachment; this opt-in waits until after opaque.
+                var handoff=new java.util.concurrent.CompletableFuture<VisibleSurfaceShadowTarget>();
+                surfaceReservation=new SurfaceReservation(terrain,camera,result,handoff);
+                result.whenComplete((slot,error)->{
+                    if(error!=null||slot==null||slot.isEmpty())handoff.complete(null);
+                });
+                // The scene, lights and attributes can be prepared before opaque.
+                // Only final receiver attachment depends on the raster fence.
+                try{prepareFrame(terrain,camera);}
+                finally{if(pending==null)abandonSurfaceReservation();}
                 return;
             }
         }
         prepareFrame(terrain,camera);
     }
-    @Override public boolean capturesVisibleSurface(){return surfaceReservation!=null;}
+    @Override public boolean capturesVisibleSurface(){return surfaceReservation!=null&&!surfaceReservation.ready().isDone();}
     private void setSurfaceExtent(CameraFrame camera,int w,int h){
         if(camera.width==surfaceWidth&&camera.height==surfaceHeight&&w==surfaceGridWidth&&h==surfaceGridHeight)return;
         surfaceWidth=camera.width;surfaceHeight=camera.height;surfaceGridWidth=w;surfaceGridHeight=h;
@@ -123,29 +131,33 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
     }
     private void abandonSurfaceReservation(){
         var old=surfaceReservation;surfaceReservation=null;
-        if(old!=null&&driver!=null)driver.abandonVisibleSurface(old.result(),false);
+        if(old!=null){
+            old.ready().complete(null);
+            if(driver!=null)driver.abandonVisibleSurface(old.result(),false);
+        }
     }
-    private VisibleSurfaceShadowTarget produceVisibleSurface(TerrainFrame terrain,CameraFrame camera,int width,int height){
+    private void produceVisibleSurface(TerrainFrame terrain,CameraFrame camera,int width,int height){
         var choice=surfaceReservation;surfaceReservation=null;
-        if(VisibleSurfaceHints.ENABLED)setSurfaceExtent(camera,width,height);
-        if(choice==null)return null;
-        if(choice.terrain()!=terrain||choice.camera()!=camera||!choice.result().isDone()){
-            driver.abandonVisibleSurface(choice.result(),false);return null;
+        if(choice==null)return;
+        if(choice.ready().isDone()||choice.terrain()!=terrain||choice.camera()!=camera||!choice.result().isDone()){
+            choice.ready().complete(null);driver.abandonVisibleSurface(choice.result(),false);return;
         }
         VisibleSurfaceShadowTarget target=null;
         try{
             target=choice.result().join().orElse(null);
-            if(target==null)return null;
+            if(target==null)return;
             if(target.viewportGeneration()==surfaceGeneration&&target.gridWidth()==width&&target.gridHeight()==height&&target.frameSequence()==sequence
-                    &&surfaceHints.produce(target,camera))return target;
+                    &&surfaceHints.produce(target,camera)){
+                if(!choice.ready().complete(target))driver.abandonVisibleSurface(choice.result(),true);
+                return;
+            }
             driver.abandonVisibleSurface(choice.result(),false);
         }catch(RuntimeException|LinkageError failure){
             // A failing GL context may already own the resource. Never wait
             // for a signal which may not exist or put the slot back into rotation.
             if(target!=null)driver.quarantineVisibleSurface(target);
             surfaceHints.disable(failure);
-        }
-        return null;
+        }finally{choice.ready().complete(null);}
     }
     @Override public boolean render(TerrainFrame terrain,CameraFrame camera){
         // MC may render a world without acquiring a surface (minimized, resize or a skipped swap).
@@ -168,7 +180,7 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
         long deadline=hasPresented?System.nanoTime()+Math.min(FRAME_TIMEOUT.toNanos(),MAX_PRESENTATION_WAIT_NANOS):0;
         if(!readyForFrame(terrain,camera,deadline)){if(!hasPresented)driver.reportStartup();return false;}
         if (pending == null) prepareFrame(terrain, camera);
-        abandonSurfaceReservation();
+        produceVisibleSurface(terrain,camera,shadowWidth,shadowHeight);
         if (pending == null) return false;
         var completion=pending.future();
         var timing=pending.timing();
@@ -217,6 +229,7 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
                     &&inputMismatch(pending.inputs(),terrain,camera,same)==null)return true;
             // Retire an abandoned render before submitting another, without
             // ever importing its lighting against a different camera/depth pair.
+            abandonSurfaceReservation();
             if(!awaitPresentation(pending.future(),deadline,"previous lighting packet"))return false;
             var stale=pending;pending=null;
             driver.discardCompleted(stale.future());
@@ -363,13 +376,11 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
                     "hostResponseValues",hostInput,"publication",publication,"frameClock",clock);
         }
         var timing=LightingFrameTiming.start(sequence,prepareStart);
-        var visible=produceVisibleSurface(terrain,camera,width,height);
-        Future<NativeLightingDriver.Packet> future;
-        try{future=driver.prepare(request,requested,publication,blockSources,dynamicSources,range,FRAME_TIMEOUT,timing,visible);}
-        catch(RuntimeException|Error failure){
-            if(visible!=null)driver.abandonVisibleSurface(java.util.concurrent.CompletableFuture.completedFuture(Optional.of(visible)),true);
-            throw failure;
-        }
+        long[] owners=capturesVisibleSurface()?RasterOwnerTable.snapshot(camera,scene::rasterOwner):null;
+        if(owners==null||Arrays.stream(owners).noneMatch(id->id!=0))abandonSurfaceReservation();
+        var visible=surfaceReservation;
+        var future=driver.prepareWithRaster(request,requested,publication,blockSources,dynamicSources,range,FRAME_TIMEOUT,timing,
+                visible==null?null:visible.ready(),visible==null?null:owners);
         previousClock=clock;pending=new Pending(terrain,camera,future,started,inputs,timing,wind);
         presenter.prepareFrame(width,height);
     }

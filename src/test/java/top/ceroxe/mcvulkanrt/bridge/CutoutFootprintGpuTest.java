@@ -389,6 +389,105 @@ class CutoutFootprintGpuTest {
     private static final float DARK_UV2=Float.float16ToFloat((short)0x400);
     private static final int SHEET_GEOMETRY=Float.floatToFloat16(-1023f)<<16;
     private static final int SHEET_LIGHT=Float.floatToFloat16(SHEET_TAG)|(Float.floatToFloat16(DARK_UV2)<<16);
+
+    @Test void currentFrameSolidEvidenceCannotAuthorizeReuseOrForeignReceiver(){
+        withReceiver(false,3,()->{
+            int planes=texture("ReceiverPlaneSampler",3,0,0,.02f,.02f);
+            texture("ReceiverMotionSampler",3,0,-1023,SHEET_TAG,DARK_UV2);
+            texture("IndirectSampler",3,0,0,0,0);
+            texture("PenumbraSampler",3,0,0,0,0);
+            int gain=texture("InSampler",3,0,0,0,0);
+            int slot=DisplayShaderLayout.BLOCKS.indexOf("OpticalFrame");
+            int uniform=glGetIntegeri(GL_UNIFORM_BUFFER_BINDING,slot);
+            for(boolean reused:new boolean[]{false,true}){
+                glNamedBufferSubData(uniform,54L*Float.BYTES,new int[]{reused?1:0});
+                for(var kind:top.ceroxe.rt.renderer.api.LightingEvidence.Direct.values()){
+                    // Real RGBA16F rounding and normalized RGBA8 represent the same categories.
+                    float alpha=Float.float16ToFloat(Float.floatToFloat16(kind.alpha()));
+                    put(gain,1,1,.25f,.45f,.5f,alpha);
+                    put(planes,1,1,0,0,.02f,.02f);
+                    assertEquals(kind.usable(reused)?.25f:1.f,directAt(1,1)[0],.001,
+                            "base light for "+kind+", reused="+reused);
+                    put(planes,1,1,0,0,.03f,.03f);
+                    assertEquals(1,directAt(1,1)[0],.001,"valid RGB cannot certify a foreign receiver");
+                }
+            }
+        });
+    }
+
+    @Test void continuousCertificateRejectsOneHoleAndRecoversWithoutHistory(){
+        withReceiver(false,7,Set.of("CONTINUOUS_SHEET"),true,false,()->{
+            int overlay=glGetInteger(GL_CURRENT_PROGRAM);
+            int surface=texture("ReceiverMotionSampler",7,0,1023,-SHEET_TAG,DARK_UV2);
+            int receiver=texture("DepthSampler",7,.02f,0,0,0);
+            int distance=texture("ReceiverDistanceSampler",3,0,0,0,0);
+            texture("NativeSampler",7,1,1,1,1);
+            texture("ReceiverMaterialSampler",7,1,1,1,0);
+            texture("IndirectSampler",3,0,0,0,0);
+            texture("PenumbraSampler",3,0,0,0,0);
+            texture("InSampler",3,.25f,.25f,.25f,1);
+            for(int y=0;y<3;y++)for(int x=0;x<3;x++){
+                double nx=(x+.5)*2/3-1,ny=1-(y+.5)*2/3;
+                put(distance,x,y,0,0,1,(float)(.02*Math.sqrt(nx*nx+ny*ny+1)));
+            }
+            int fog=glCreateBuffers();glNamedBufferData(fog,new float[64],GL_STATIC_DRAW);
+            glBindBufferBase(GL_UNIFORM_BUFFER,DisplayShaderLayout.BLOCKS.indexOf("Fog"),fog);
+            int target=glGetFramebufferAttachmentParameteri(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+            // ReceiverDistanceSampler and ReceiverPlaneSampler intentionally
+            // share the production sampler slot. The output attachment must
+            // not be bound through the helper or it would overwrite the
+            // distance input before the producer draw.
+            int planes=plane(null,3,3,0,0,0,0);
+            int producer=glCreateProgram();
+            var defines=new ShaderDefines(Map.of(),Set.of("CONTINUOUS_SHEET"));
+            for(var stage:ShaderType.values()){
+                var id=Identifier.fromNamespaceAndPath("mcvulkanrt",stage==ShaderType.VERTEX?"core/screenquad":"core/optical_receiver");
+                try(var shader=PrecompiledDisplayShaders.loadOpenGl(id,stage,defines)){glAttachShader(producer,shader.getShaderId());}
+            }
+            glLinkProgram(producer);assertEquals(GL_TRUE,glGetProgrami(producer,GL_LINK_STATUS),glGetProgramInfoLog(producer));
+            glUseProgram(producer);
+            glUniformBlockBinding(producer,glGetUniformBlockIndex(producer,"OpticalFrame"),
+                    DisplayShaderLayout.BLOCKS.indexOf("OpticalFrame"));
+            // The helper binds these textures through the same explicit layout
+            // used by the production pass; set the standalone program to those
+            // actual units before dispatching it.
+            glUniform1i(glGetUniformLocation(producer,"ReceiverDistanceSampler"),DisplayShaderLayout.samplerSlot("ReceiverDistanceSampler"));
+            glUniform1i(glGetUniformLocation(producer,"ReceiverMotionSampler"),DisplayShaderLayout.samplerSlot("ReceiverMotionSampler"));
+            glUniform1i(glGetUniformLocation(producer,"DepthSampler"),DisplayShaderLayout.samplerSlot("DepthSampler"));
+            assertEquals(GL_NO_ERROR,glGetError(),"optical producer bindings");
+            try{
+                for(int visit=0;visit<5;visit++){
+                    // Static hold → hole → a nearer crossing sheet → same world sheet → final hold.
+                    put(receiver,2,4,visit==1?0:visit==2?.04f:.02f,0,0,0);
+                    put(surface,2,4,0,visit==2?-1023:1023,-SHEET_TAG,DARK_UV2);
+                    // Unit 6 is shared by the distance input and the produced
+                    // plane in the production layout. Restore every producer
+                    // input after the preceding overlay pass rebound it to
+                    // the output plane.
+                    glBindTextureUnit(DisplayShaderLayout.samplerSlot("ReceiverDistanceSampler"),distance);
+                    glBindTextureUnit(DisplayShaderLayout.samplerSlot("ReceiverMotionSampler"),surface);
+                    glBindTextureUnit(DisplayShaderLayout.samplerSlot("DepthSampler"),receiver);
+                    glUseProgram(producer);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,planes,0);
+                    assertEquals(GL_FRAMEBUFFER_COMPLETE,glCheckFramebufferStatus(GL_FRAMEBUFFER));
+                    glViewport(0,0,3,3);glDrawArrays(GL_TRIANGLES,0,3);
+                    assertEquals(GL_NO_ERROR,glGetError(),"optical draw at visit "+visit);
+                    float[] certificate=new float[4];glReadPixels(0,0,1,1,GL_RGBA,GL_FLOAT,certificate);
+                    assertEquals(GL_NO_ERROR,glGetError(),"certificate read at visit "+visit);
+                    // The producer reads ReceiverDistanceSampler and writes
+                    // the separate plane target. Rebind the shared production
+                    // slot only after the producer draw, before the overlay.
+                    glBindTextureUnit(DisplayShaderLayout.samplerSlot("ReceiverPlaneSampler"),planes);
+                    assertEquals(visit==1||visit==2?.02f:-.02f,certificate[3],.00001,"quad proof at visit "+visit);
+                    glUseProgram(overlay);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,target,0);
+                    glViewport(0,0,7,7);
+                    if(visit==0||visit>=3)assertEquals(.25,directAt(2,4)[0],.001,"same native gain across a restored sheet");
+                    else if(visit==2)assertEquals(1,directAt(2,4)[0],.001,"crossing foreground cannot borrow background gain");
+                    assertEquals(GL_NO_ERROR,glGetError());
+                }
+            }finally{glDeleteProgram(producer);}
+        });
+    }
+
     @Test void coincidentDepthCannotOverrideTheAuthoredReceiverPlane(){
         withReceiver(true,17,()->{
             int motion=texture("ReceiverMotionSampler",17,0,0,0,0);

@@ -20,6 +20,10 @@ import static org.lwjgl.opengl.GL45C.*;
 
 @Tag("native")
 class VisibleSurfaceHintsGpuTest {
+    private static void assertPixelsEqual(ByteBuffer expected,ByteBuffer actual,String message){
+        int mismatch=expected.mismatch(actual);
+        assertEquals(-1,mismatch,()->message+" first differing byte="+mismatch);
+    }
     private static int texture(int format,int w,int h){
         int t=glCreateTextures(GL_TEXTURE_2D);glTextureStorage2D(t,1,format,w,h);
         glTextureParameteri(t,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTextureParameteri(t,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
@@ -59,6 +63,46 @@ class VisibleSurfaceHintsGpuTest {
         }finally{GL.setCapabilities(null);GLFW.glfwMakeContextCurrent(0);GLFW.glfwDestroyWindow(window);GLFW.glfwTerminate();}
     }
 
+    @Test void exactPrimitiveProofNeverCrossesATriangleOrADepthBreak(){
+        assertTrue(GLFW.glfwInit());GLFW.glfwDefaultWindowHints();GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE,GLFW.GLFW_FALSE);
+        long window=GLFW.glfwCreateWindow(16,16,"Raster owner contract",0,0);assertNotEquals(0,window);
+        try{
+            GLFW.glfwMakeContextCurrent(window);GL.createCapabilities();
+            int program=PrecompiledDisplayShaders.loadComputeProgram("visible_surface_hint");glUseProgram(program);
+            glProgramUniformMatrix4fv(program,3,false,new float[]{1,0,0,0, 0,1,0,0, 0,0,0,1, 0,0,-1,0});
+            glProgramUniformMatrix3fv(program,7,false,new float[]{1,0,0,0,1,0,0,0,1});
+            int z=texture(GL_R32F,4,4),g=texture(GL_RG32F,4,4),owner=texture(GL_R32F,4,4),dst=texture(GL_RGBA32F,1,1);
+            float ticket=Float.intBitsToFloat(0x00800000|(3<<16)|17);
+            // Upload separate arrays as the real producer does. Consecutive
+            // clears here could leave the owner bits in geometry.r.
+            float[] depth=new float[16],geometry=new float[32],tickets=new float[16];
+            java.util.Arrays.fill(depth,.25f);java.util.Arrays.fill(tickets,ticket);
+            for(int i=0;i<16;i++)geometry[2*i+1]=768;
+            glTextureSubImage2D(z,0,0,0,4,4,GL_RED,GL_FLOAT,depth);
+            glTextureSubImage2D(g,0,0,0,4,4,GL_RG,GL_FLOAT,geometry);
+            glBindTextureUnit(0,z);glBindTextureUnit(6,g);glBindTextureUnit(7,owner);
+            glBindImageTexture(0,dst,0,false,0,GL_WRITE_ONLY,GL_RGBA32F);
+            for(int mode=0;mode<5;mode++){
+                glTextureSubImage2D(owner,0,0,0,4,4,GL_RED,GL_FLOAT,tickets);
+                if(mode==2)glTextureSubImage2D(owner,0,1,1,1,1,GL_RED,GL_FLOAT,new float[]{Float.intBitsToFloat(0x00830012)});
+                if(mode==3)glTextureSubImage2D(z,0,1,1,1,1,GL_RED,GL_FLOAT,new float[]{.5f});
+                if(mode==4)glTextureSubImage2D(z,0,1,1,1,1,GL_RED,GL_FLOAT,new float[]{.25f});
+                glProgramUniform1i(program,11,mode==0?0:1);
+                glDispatchCompute(1,1,1);glMemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT);
+                float[] result=new float[4];glGetTextureImage(dst,0,GL_RGBA,GL_FLOAT,result);
+                float[] expected=switch(mode){
+                    case 1,4 -> new float[]{-4,3,17,3};
+                    case 2,3 -> new float[4];
+                    default -> new float[]{4,0,0,1};
+                };
+                assertArrayEquals(expected,result,.00001f,"Owner proof → primitive seam → depth break → current owner");
+                assertEquals(GL_NO_ERROR,glGetError());
+            }
+            for(int tex:new int[]{z,g,owner,dst})glDeleteTextures(tex);
+            glDeleteProgram(program);
+        }finally{GL.setCapabilities(null);GLFW.glfwMakeContextCurrent(0);GLFW.glfwDestroyWindow(window);GLFW.glfwTerminate();}
+    }
+
     @Test void actualGlProducerFeedsNativeSharedSlotAndRecoversAfterResize(){
         var style=new NativeLightingStyle(NativeLightingStyle.AdditionMode.DYNAMIC_ONLY_V1,0,0,.55f,.18f,.8f,.9f,1,0,255,1);
         var signals=Set.of(NativeLightingPlan.Signal.DIRECT_GAIN);
@@ -77,6 +121,9 @@ class VisibleSurfaceHintsGpuTest {
             renderer.apply(SceneTransaction.builder(1).upsert(MaterialAsset.builder(1).doubleSided(true).build())
                     .upsert(surface).upsert(caster).upsert(SceneInstance.builder(1,1).visibilityMask(3).build())
                     .upsert(SceneInstance.builder(2,2).visibilityMask(2).build()).build());
+            lighting.publishLightingAttributes(new NativeLightingPublication(1,java.util.List.of(
+                    new NativeLightingPublication.Instance(1,3|NativeLightingPublication.Instance.FULL_OPAQUE_COVERAGE,
+                            1,0,1,1,0,0),NativeLightingPublication.Instance.shadowOnly(2)),java.util.List.of(),null,null,null));
             long sequence=1;
             long previousSharedIdentity=0;
             for(int generation=1;generation<=2;generation++){
@@ -94,7 +141,7 @@ class VisibleSurfaceHintsGpuTest {
                         "Fixture must observe real off-primary direct occlusion");
                 hints.resetViewport(generation);
                 if(generation>1)assertTrue(access.acquireVisibleSurfaceShadowTarget(sequence,generation-1,w,h,gw,gh).isEmpty());
-                int depth=texture(GL_R32F,w,h),geometry=texture(GL_RG32F,w,h);
+                int depth=texture(GL_R32F,w,h),geometry=texture(GL_RG32F,w,h),owner=texture(GL_R32F,w,h);
                 try{
                     var z=new float[w*h];var g=new float[w*h*2];
                     for(int i=0;i<z.length;i++){
@@ -113,14 +160,33 @@ class VisibleSurfaceHintsGpuTest {
                         assertTrue(hints.produce(target,camera,depth,geometry),"GL rejected the actual D3D12 slot");
                     }catch(RuntimeException|Error uncertain){access.quarantineVisibleSurfaceShadowTarget(target);throw uncertain;}
                     access.publishVisibleSurfaceShadowTarget(target);
-                    assertEquals(ordinary,directFrame(renderer,lighting,readback,sequence++,gw,gh,projection));
+                    assertPixelsEqual(ordinary,directFrame(renderer,lighting,readback,sequence++,gw,gh,projection),
+                            "same-plane hints preserve direct lighting");
+                    // One triangle per side of the diagonal. In the right half
+                    // the deliberately false depth must still reject the owner.
+                    float[] draw=new float[w*h];
+                    for(int i=0;i<draw.length;i++){
+                        float x=((i%w+.5f)/w*2-1)/raster.m00(),y=((i/w+.5f)/h*2-1)/raster.m11();
+                        draw[i]=Float.intBitsToFloat(0x00810000+(y>x?1:0));
+                    }
+                    glTextureSubImage2D(owner,0,0,0,w,h,GL_RED,GL_FLOAT,draw);
+                    for(long id:new long[]{1,2,0,Long.MAX_VALUE}){
+                        var candidate=access.acquireVisibleSurfaceShadowTarget(sequence,generation,w,h,gw,gh).orElseThrow();
+                        try{assertTrue(hints.produce(candidate,camera,depth,geometry,owner));}
+                        catch(RuntimeException|Error uncertain){access.quarantineVisibleSurfaceShadowTarget(candidate);throw uncertain;}
+                        long[] rows={id};
+                        access.publishRasterReceivers(candidate,rows);rows[0]=0;
+                        assertPixelsEqual(ordinary,directFrame(renderer,lighting,readback,sequence++,gw,gh,projection),
+                                "Current owner, shadow-only, empty and retired rows must preserve direct lighting");
+                    }
                     var unused=access.acquireVisibleSurfaceShadowTarget(sequence,generation,w,h,gw,gh).orElseThrow();
                     access.quarantineVisibleSurfaceShadowTarget(unused);
                     var fallback=access.acquireVisibleSurfaceShadowTarget(sequence,generation,w,h,gw,gh).orElseThrow();
                     assertNotEquals(unused.identity(),fallback.identity(),"Unknown GL ownership must quarantine the exact slot");
                     access.abandonVisibleSurfaceShadowTarget(fallback,false);
-                    assertEquals(ordinary,directFrame(renderer,lighting,readback,sequence++,gw,gh,projection));
-                }finally{glDeleteTextures(depth);glDeleteTextures(geometry);}
+                    assertPixelsEqual(ordinary,directFrame(renderer,lighting,readback,sequence++,gw,gh,projection),
+                            "quarantined slots preserve direct lighting");
+                }finally{glDeleteTextures(depth);glDeleteTextures(geometry);glDeleteTextures(owner);}
             }
         }
     }

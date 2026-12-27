@@ -351,6 +351,11 @@ final class RetainedTerrainScene {
         }
         windDirty.clear();return changed;
     }
+    long rasterOwner(TerrainFrame.Location at,long source){
+        var node=nodes.get(at);
+        return node!=null&&!node.hidden&&node.sourceId==source&&node.fullOpaqueCoverage&&node.visibility==1f
+                &&node.geometry!=null&&node.wind==null?node.id:0;
+    }
     List<NativeLightingPublication.Instance> attributes(){return attributes;}
     List<OpticalTriangleEmitter> opticalTriangleEmitters(AtlasReader atlas){return torchEmitters.snapshot(atlas);}
     BlockLightIndex.SectionRange lightRange(){return range;}

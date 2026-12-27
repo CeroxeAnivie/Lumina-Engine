@@ -73,6 +73,9 @@ def add_arguments():
     parser.add_argument('--height', type=int)
     parser.add_argument('--render-distance', type=int, default=12)
     parser.add_argument('--shadow-scale', type=int, default=3)
+    parser.add_argument('--raster-receivers', action='store_true', help='Submit current opaque triangle witnesses on coarse grids')
+    parser.add_argument('--regional-direct', action='store_true', help='Enable the managed direct dependency journal')
+    parser.add_argument('--lighting-budget-trace', action='store_true', help='Capture bounded work counters; not for timing')
     parser.add_argument('--heap', default='6g')
     parser.add_argument('--jvm-host', default='')
     parser.add_argument('--rtxpt-runtime', default='')
@@ -95,6 +98,9 @@ def add_arguments():
     parser.add_argument('--composition-route')
     parser.add_argument('--composition-steady-seconds', type=int, default=0)
     parser.add_argument('--composition-frames', type=int)
+    parser.add_argument('--lighting-regression-end-pose', help='Enable a pose-matched round trip using the isolated composition save')
+    parser.add_argument('--lighting-regression-roi', help='Upper-left display crop x,y,width,height; at most 131072 pixels')
+    parser.add_argument('--lighting-regression-time', type=int, default=6000)
     parser.add_argument('--combined-stress-save')
     parser.add_argument('--water-sweep-motion', choices=WATER_MOTIONS, default='live')
     parser.add_argument('--water-sweep-steady-timing-cycles', type=int, default=0)
@@ -108,9 +114,9 @@ def validate(args):
     args.width = default_width if args.width is None else args.width
     args.height = default_height if args.height is None else args.height
     composition_requested = (args.composition_save or args.composition_pose or args.composition_route or
-                             args.composition_frames is not None)
+                             args.composition_frames is not None or args.lighting_regression_end_pose or args.lighting_regression_roi)
     if args.composition_frames is None:
-        args.composition_frames = 1
+        args.composition_frames = 60 if args.lighting_regression_end_pose else 1
     require(640 <= args.width <= 7680, 'Width must be 640..7680')
     require(480 <= args.height <= 4320, 'Height must be 480..4320')
     require(2 <= args.render_distance <= 32, 'RenderDistance must be 2..32')
@@ -137,6 +143,18 @@ def validate(args):
                 POSE.fullmatch(args.composition_pose),
                 'Composition capture requires CinematicAtmosphere, CompositionPose and a CompositionSave with level.dat')
         args.composition_save = fixture_file(args.composition_save, 'CompositionSave')
+    if args.lighting_regression_end_pose or args.lighting_regression_roi:
+        require(args.lighting_regression_end_pose and POSE.fullmatch(args.lighting_regression_end_pose)
+                and args.lighting_regression_roi and re.fullmatch(r'\d+,\d+,\d+,\d+',args.lighting_regression_roi)
+                and 24 <= args.composition_frames <= 96 and args.composition_frames % 2 == 0
+                and not args.composition_route and not args.composition_steady_seconds
+                and 0 <= args.lighting_regression_time <= 23999,
+                'Lighting regression needs an end pose, bounded ROI, even 24..96 frames and fixed time; no other composition route')
+        x,y,w,h=map(int,args.lighting_regression_roi.split(','))
+        require(w > 0 and h > 0 and w*h <= 131072 and x+w <= args.width and y+h <= args.height,
+                'Lighting regression ROI is empty, is outside the viewport, or exceeds 131072 pixels')
+        require(tuple(map(float,args.composition_pose.split())) != tuple(map(float,args.lighting_regression_end_pose.split())),
+                'Lighting regression start and end poses must differ')
     if args.suite == 'WaterSweep':
         require(args.water_sweep_save, 'WaterSweep requires the path to the 1122 fixture save')
         args.water_sweep_save = fixture_file(args.water_sweep_save, 'WaterSweep source must be a closed fixture save')
@@ -191,6 +209,7 @@ def prepare(args):
         sdk = str(full_arg(args.frame_generation_sdk))
         gradle_args.extend(('-PframeGenerationSdkRoot=' + sdk, '-PframeGenerationSdk=' + sdk))
     if args.disable_frame_generation: gradle_args.append('-PframeGeneration=false')
+    if args.raster_receivers: gradle_args.append('-PvisibleSurfaceShadow=true')
     suite_flags = {
         'HiddenCombinedStress': ('-PcombinedStress', '-PfastFlight', '-PnormalTerrain', '-PcreativeBenchmark'),
         'WindowedCombinedStress': ('-PcombinedStress', '-PvisibleAcceptance', '-PnormalTerrain', '-PcreativeBenchmark'),
@@ -214,6 +233,10 @@ def prepare(args):
         gradle_args.extend(('-PcaptureWorldStages=true', f'-PcapturePose={args.composition_pose}', f'-PcaptureFrames={args.composition_frames}'))
         if args.composition_route: gradle_args.append(f'-PcaptureRoute={args.composition_route}')
         if args.composition_steady_seconds: gradle_args.append(f'-PcaptureSteadySeconds={args.composition_steady_seconds}')
+    if args.lighting_regression_end_pose:
+        gradle_args.extend(('-PlightingRegression','-PdistantTest','-PdebugReceiverTrace','-PdebugLightingContract',
+                            f'-PcaptureEndPose={args.lighting_regression_end_pose}',
+                            f'-PcaptureTime={args.lighting_regression_time}',f'-PphotonRegion={args.lighting_regression_roi}'))
     if args.vanilla_water: gradle_args.append('-PvanillaWater')
     if args.water_sweep_timing: gradle_args.append('-PwaterSweepTiming')
     if args.water_sweep_steady_timing_cycles: gradle_args.append(f'-PwaterSweepSteadyTimingCycles={args.water_sweep_steady_timing_cycles}')
@@ -236,6 +259,10 @@ def prepare(args):
         plan['combinedStressSave'] = str(args.combined_stress_save)
     if args.dielectric_probe_motion:
         plan['environmentOverrides'] = {'RTR_DIELECTRIC_PROBE_MOTION': args.dielectric_probe_motion}
+    if args.regional_direct:
+        plan.setdefault('environmentOverrides', {})['RTR_RTXPT_REGIONAL_DIRECT'] = '1'
+    if args.lighting_budget_trace:
+        plan.setdefault('environmentOverrides', {})['RTR_RTXPT_LIGHTING_BUDGET_TRACE'] = str(output / 'lighting-budget.csv')
     if args.plan_only:
         print(json.dumps(plan, ensure_ascii=False, indent=2))
         return 0
@@ -243,7 +270,7 @@ def prepare(args):
     if any(not path.is_file() for path in fixture_jars):
         raise ValueError('A FixtureMods path does not exist')
     prepare_acceptance(plan, repository, gradle, args.memory_limit_gb, output / 'prepare-memory.csv')
-    if args.dielectric_probe_motion:
+    if plan.get('environmentOverrides'):
         launch = read_json(plan['descriptor'])
         launch.setdefault('environmentOverrides', {}).update(plan['environmentOverrides'])
         write_json(plan['descriptor'], launch)
@@ -290,6 +317,8 @@ def prepare(args):
         require((source / 'level.dat').is_file(), f'{args.suite} requires the 1122 acceptance save')
         save_name = 'lamp-face-1122' if args.suite == 'LampFaces' else 'atmosphere-fixture'
         copy_fixture(source, run_directory / 'saves' / save_name)
+        if args.lighting_regression_end_pose:
+            (run_directory / 'distant.fixture').touch(exist_ok=False)
     lines = options.read_text(encoding='utf-8-sig').splitlines() if options.is_file() else []
     matches = [re.fullmatch(r'maxAnisotropyBit:([1-3])', line) for line in lines]
     value = int(next((m.group(1) for m in reversed(matches) if m), '1'))

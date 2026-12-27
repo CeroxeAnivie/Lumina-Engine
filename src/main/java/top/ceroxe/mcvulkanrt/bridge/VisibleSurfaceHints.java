@@ -20,7 +20,7 @@ import static org.lwjgl.opengl.EXTSemaphoreWin32.GL_D3D12_FENCE_VALUE_EXT;
 import static org.lwjgl.opengl.EXTSemaphoreWin32.GL_HANDLE_TYPE_D3D12_FENCE_EXT;
 import static org.lwjgl.opengl.EXTSemaphoreWin32.glImportSemaphoreWin32HandleEXT;
 
-/** GL owner only. Produces small, same-frame traversal hints from native-resolution MRT + depth. */
+/** GL owner only. Publishes current primitive witnesses, with depth-only fallback for unsupported draws. */
 public final class VisibleSurfaceHints implements AutoCloseable {
     public static final boolean ENABLED=Boolean.getBoolean("mcvulkanrt.visibleSurfaceShadow");
     private static final int[] NO_BUFFERS={},GENERAL={GL_LAYOUT_GENERAL_EXT};
@@ -64,11 +64,16 @@ public final class VisibleSurfaceHints implements AutoCloseable {
                 ||target.viewportWidth()!=camera.width||target.viewportHeight()!=camera.height
                 ||!extent(depth,camera)||!extent(geometry,camera)
                 ||!(depth.texture() instanceof GlTexture z)||!(geometry.texture() instanceof GlTexture g))return false;
-        return produce(target,camera,z.glId(),g.glId());
+        var owner=TerrainDiffuseReceiver.owner();
+        if(!extent(owner,camera)||!(owner.texture() instanceof GlTexture o))return false;
+        return produce(target,camera,z.glId(),g.glId(),o.glId());
     }
 
     // Exact level-zero textures from the raster owner, or the same inputs from a GPU fixture.
     boolean produce(VisibleSurfaceShadowTarget target,CameraFrame camera,int depth,int geometry) {
+        return produce(target,camera,depth,geometry,0);
+    }
+    boolean produce(VisibleSurfaceShadowTarget target,CameraFrame camera,int depth,int geometry,int owner) {
         if(!interopSupported()||target.adapterLuid()!=adapter||target.viewportGeneration()!=generation
                 ||target.viewportWidth()!=camera.width||target.viewportHeight()!=camera.height)return false;
         // Minecraft's GL backend uses LOWER_LEFT / ZERO_TO_ONE with reverse Z.
@@ -102,6 +107,7 @@ public final class VisibleSurfaceHints implements AutoCloseable {
             int sampler0=glGetIntegeri(GL_SAMPLER_BINDING,0),sampler6=glGetIntegeri(GL_SAMPLER_BINDING,6);
             glActiveTexture(GL_TEXTURE0);int texture0=glGetInteger(GL_TEXTURE_BINDING_2D);
             glActiveTexture(GL_TEXTURE6);int texture6=glGetInteger(GL_TEXTURE_BINDING_2D);
+            glActiveTexture(GL_TEXTURE7);int texture7=glGetInteger(GL_TEXTURE_BINDING_2D),sampler7=glGetIntegeri(GL_SAMPLER_BINDING,7);
             try {
                 // Native only borrows a completed slot. The GPU semaphore wait additionally
                 // transfers ownership/layout to GL without a GPU-to-CPU completion wait.
@@ -111,6 +117,8 @@ public final class VisibleSurfaceHints implements AutoCloseable {
                 glUseProgram(program);
                 glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,depth);
                 glActiveTexture(GL_TEXTURE6);glBindTexture(GL_TEXTURE_2D,geometry);
+                glActiveTexture(GL_TEXTURE7);glBindTexture(GL_TEXTURE_2D,owner==0?geometry:owner);
+                glBindSampler(7,nearest);glProgramUniform1i(program,11,owner==0?0:1);
                 glBindSampler(0,nearest);glBindSampler(6,nearest);
                 glBindImageTexture(0,imported.texture,0,false,0,GL_WRITE_ONLY,GL_RGBA32F);
                 glDispatchCompute((target.gridWidth()+7)/8,(target.gridHeight()+7)/8,1);
@@ -118,7 +126,8 @@ public final class VisibleSurfaceHints implements AutoCloseable {
                 check("Produce visible-surface hints");
             }finally{
                 glBindImageTexture(0,image,level,layered,layer,image==0?GL_READ_ONLY:access,image==0?GL_RGBA8:format);
-                glBindSampler(0,sampler0);glBindSampler(6,sampler6);
+                glBindSampler(0,sampler0);glBindSampler(6,sampler6);glBindSampler(7,sampler7);
+                glActiveTexture(GL_TEXTURE7);glBindTexture(GL_TEXTURE_2D,texture7);
                 glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,texture0);
                 glActiveTexture(GL_TEXTURE6);glBindTexture(GL_TEXTURE_2D,texture6);
                 glActiveTexture(activeUnit);glUseProgram(priorProgram);

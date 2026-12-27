@@ -11,9 +11,7 @@ bool validLight(vec3 light){
 }
 #if OPTICAL_DIFFUSE
 bool usableDirect(vec4 direct){
-    // RECONSTRUCTION_COVERAGE_V1 is categorical, never a multiplier.
-    float code=round(direct.a*255.);
-    return finite4(direct)&&(code==255.||code==64.||(code==128.&&EvidenceFlags.z==0));
+    return finite4(direct)&&directEvidenceUsable(direct.a,EvidenceFlags.z!=0);
 }
 #ifdef RECEIVER_IDENTITY
 // Even coplanar geometry can carry conflicting light. Only bridge a split
@@ -54,6 +52,14 @@ LightingEvidence resolveSurface(SurfaceDescriptor s,ivec2 grid,ivec2 screen){
 #endif
     if(!finite4(s.packet)||s.packet.y==0.)return result;
     if(EvidenceFlags.y==0 && !exact && !staticReceiver(s.packet.rg))return result;
+    bool sharedSheet=false;
+#ifdef CONTINUOUS_SHEET
+    // The producer proved the entire quad against each tap's own plane.
+    // It did not classify the lighting: source/identity/contour checks remain.
+    if(!exact&&inside(base,grid)&&inside(base+1,grid)&&s.coverage==1.
+            &&staticReceiver(s.packet.rg)&&s.packet.y>0.&&s.packet.a>=0.)
+        sharedSheet=texelFetch(ReceiverPlaneSampler,base,0).w<0.;
+#endif
 #ifdef RECEIVER_IDENTITY
     if(any(notEqual(textureSize(ReceiverIdentitySampler,0),grid)))return result;
     // Instance slots belong to this native packet only. The raster has no
@@ -64,38 +70,46 @@ LightingEvidence resolveSurface(SurfaceDescriptor s,ivec2 grid,ivec2 screen){
     bool strict=s.coverage<1.||!staticReceiver(s.packet.rg);
     bool continuous=!strict && s.packet.y>0. && s.packet.a>=0.;
     uvec3 identities[4];vec4 matches=vec4(0.),mass=vec4(0.);
+    uvec3 commonIdentity=uvec3(0xffffffffu);
+    bool identityConflict=false;
     for(int i=0;i<(exact?1:4);i++){
         ivec2 offset=ivec2(i&1,i>>1),tap=base+offset;
         if(!inside(tap,grid))continue;
         uvec4 id=texelFetch(ReceiverIdentitySampler,tap,0);
         if(id.w!=1u||any(equal(id.xyz,uvec3(0xffffffffu))))continue;
-        matches[i]=sameSurface(s,tap,grid,screen,exact);
+        matches[i]=sharedSheet?1.:sameSurface(s,tap,grid,screen,exact);
         if(!(matches[i]>0.))continue;
         identities[i]=uvec3(id.xy,strict?id.z:0u);
         continuous=continuous && matches[i]==1.;
-        vec2 axis=mix(1.-fraction,fraction,vec2(offset));
-        int group=i;
-        for(int j=0;j<i;j++){
-            if(matches[j]>0. && all(equal(identities[j],identities[i]))){group=j;break;}
-        }
-        mass[group]+=matches[i]*axis.x*axis.y;
+        if(commonIdentity.x==0xffffffffu)commonIdentity=identities[i];
+        else identityConflict=identityConflict||any(notEqual(commonIdentity,identities[i]));
     }
     // Compare whole sheets, not individual taps. A single equal-weight
     // neighbour must not cancel three corroborating samples on the same face.
-    int reference=-1;float best=0.,conflict=0.;
-    for(int i=0;i<4;i++){
-        if(mass[i]>best){reference=i;conflict=best;best=mass[i];}
-        else conflict=max(conflict,mass[i]);
-    }
-    // sameSurface checked the plane, normal and every raster witness from
-    // this pixel to each surviving tap. Only arbitrate uncertain handoffs.
-    if(reference<0)matches=vec4(0.);
-    else if(conflict>0. && !(continuous && compatibleGain(base,matches))){
+    if(identityConflict){
         for(int i=0;i<4;i++){
-            if(matches[i]>0. && any(notEqual(identities[i],identities[reference])))matches[i]=0.;
+            if(!(matches[i]>0.))continue;
+            vec2 axis=mix(1.-fraction,fraction,vec2(i&1,i>>1));
+            int group=i;
+            for(int j=0;j<i;j++){
+                if(matches[j]>0. && all(equal(identities[j],identities[i]))){group=j;break;}
+            }
+            mass[group]+=matches[i]*axis.x*axis.y;
         }
-        // At an ambiguous handoff the competing rays lose support together.
-        matches*=smoothstep(0.,best,best-conflict);
+        int reference=-1;float best=0.,conflict=0.;
+        for(int i=0;i<4;i++){
+            if(mass[i]>best){reference=i;conflict=best;best=mass[i];}
+            else conflict=max(conflict,mass[i]);
+        }
+        // Proof checked the plane, normal and intervening raster coverage.
+        // Gains may still conflict on that sheet; arbitrate only handoffs.
+        if(reference<0)matches=vec4(0.);
+        else if(conflict>0. && !(continuous && compatibleGain(base,matches))){
+            for(int i=0;i<4;i++){
+                if(matches[i]>0. && any(notEqual(identities[i],identities[reference])))matches[i]=0.;
+            }
+            matches*=smoothstep(0.,best,best-conflict);
+        }
     }
 #endif
 #else
@@ -110,6 +124,12 @@ LightingEvidence resolveSurface(SurfaceDescriptor s,ivec2 grid,ivec2 screen){
     ivec2 anchor=ivec2(floor(position+.5));
     bool contours=!exact && all(equal(textureSize(PenumbraSampler,0),grid));
 #endif
+#if OPTICAL_DIFFUSE
+    bool hasIndirect=EvidenceFlags.x!=0 && all(equal(textureSize(IndirectSampler,0),grid));
+#endif
+#if DIRECTIONAL_SPECULAR
+    bool hasReflection=all(equal(textureSize(SpecularSampler,0),grid));
+#endif
     vec3 sum=vec3(0.);
     for(int i=0;i<(exact?1:4);i++){
         ivec2 offset=ivec2(i&1,i>>1),tap=base+offset;
@@ -122,7 +142,7 @@ LightingEvidence resolveSurface(SurfaceDescriptor s,ivec2 grid,ivec2 screen){
 #ifdef RECEIVER_IDENTITY
         float match=matches[i];
 #elif OPTICAL_DIFFUSE
-        float match=sameSurface(s,tap,grid,screen,exact);
+        float match=sharedSheet?1.:sameSurface(s,tap,grid,screen,exact);
 #else
         float match=1.;
 #endif
@@ -141,7 +161,7 @@ LightingEvidence resolveSurface(SurfaceDescriptor s,ivec2 grid,ivec2 screen){
 #endif
         if(!(match>0.))continue;
 #if OPTICAL_DIFFUSE
-        if(EvidenceFlags.x!=0 && all(equal(textureSize(IndirectSampler,0),grid))){
+        if(hasIndirect){
             vec4 irradiance=texelFetch(IndirectSampler,tap,0);
             if(validLight(irradiance.rgb)&&irradiance.a>0.&&irradiance.a<=1.){
                 result.indirect+=weight*irradiance.a*irradiance.rgb;result.mass.y+=weight;
@@ -149,7 +169,7 @@ LightingEvidence resolveSurface(SurfaceDescriptor s,ivec2 grid,ivec2 screen){
         }
 #endif
 #if DIRECTIONAL_SPECULAR
-        if(all(equal(textureSize(SpecularSampler,0),grid))){
+        if(hasReflection){
             vec4 spec=texelFetch(SpecularSampler,tap,0);
             if(validLight(spec.rgb)&&spec.a>=0.&&spec.a<=1.){
                 result.reflection+=weight*spec.a*spec.rgb;result.mass.z+=weight;
@@ -205,7 +225,9 @@ LightingEvidence resolveSurface(SurfaceDescriptor s,ivec2 grid,ivec2 screen){
                 vec3 detail=packedDisplayGain(s,f,result.direct,anchor,packet,grid,screen);
                 float confidence=packet.r< -2.&&packet.r> -2048.?1.:evidenceSupport(result.mass.x);
                 result.direct=mix(result.direct,detail,confidence);
-            }else result.direct=contourGain(f,result.direct,anchor,position,vec2(grid)/vec2(screen),result.mass.x);
+            }else if(abs(packet.r)==1.5 || packet.g!=0. || abs(f.contour[0].r)==1.5
+                    || abs(f.contour[1].r)==1.5 || abs(f.contour[2].r)==1.5 || abs(f.contour[3].r)==1.5)
+                result.direct=contourGain(f,result.direct,anchor,position,vec2(grid)/vec2(screen),result.mass.x);
             if(abs(f.contour[0].r)==1.5 && (any(greaterThan(f.contour[0].ba,vec2(0.))) || any(lessThan(f.support,vec4(1.)))))
                 result.direct=resolveSegmentShadow(s,f,result.direct,grid,screen,fraction);
             else if(result.mass.x<.4 && (packet.r== -1. || packet.r==0.))

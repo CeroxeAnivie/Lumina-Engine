@@ -20,10 +20,17 @@ import org.joml.Matrix4d;
 
 /** Projects RT receiver distances into planes used to reject cross-surface optical upsampling. */
 final class OpticalReceiverReconstruction implements AutoCloseable {
-    static final RenderPipeline RECEIVER = pass("optical_receiver", "optical_receiver", GpuFormat.RGBA32_FLOAT)
-            .withBindGroupLayout(BindGroupLayout.builder().withSampler("ReceiverDistanceSampler")
-                    .withSampler("ReceiverMotionSampler").withSampler("DepthSampler")
-                    .withUniform("OpticalFrame", UniformType.UNIFORM_BUFFER).build()).build();
+    static final RenderPipeline RECEIVER=receiver(false,false);
+    static final RenderPipeline CONTINUOUS=receiver(true,false),CONTINUOUS_CUTOUT=receiver(true,true);
+    private static RenderPipeline receiver(boolean continuous,boolean cutout){
+        var builder=pass("optical_receiver"+(cutout?"_cutout":continuous?"_continuous":""),
+                "optical_receiver",GpuFormat.RGBA32_FLOAT);
+        if(continuous)builder.withShaderDefine("CONTINUOUS_SHEET");
+        if(cutout)builder.withShaderDefine("CUTOUT_WITNESSES");
+        return builder.withBindGroupLayout(BindGroupLayout.builder().withSampler("ReceiverDistanceSampler")
+                .withSampler("ReceiverMotionSampler").withSampler("DepthSampler")
+                .withUniform("OpticalFrame",UniformType.UNIFORM_BUFFER).build()).build();
+    }
     private static final int FRAME_BYTES=224;
     private final ByteBuffer frame = ByteBuffer.allocateDirect(FRAME_BYTES+16+256*4).order(ByteOrder.nativeOrder());
     private final Matrix4d transform = new Matrix4d();

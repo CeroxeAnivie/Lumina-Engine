@@ -57,6 +57,24 @@ Python 自动在 `build/acceptance` 下创建带时间戳的目录。把第一�
 - 太阳：晴天冻结在 9000 tick，眼睛离平面 80 格，遮挡盒为 `[150,153]×[211,216]×[25,36]`。再把遮挡盒升高 10 格，让投影和方块接地处的原版顶点明暗完全分开。按本帧实际太阳方向投影八个角点，不用截图中猜出来的边作真值。
 - 在同一进程、同一机位关闭再恢复轮廓重建。空地、透光玻璃和不能区分贡献的混合灯光，不得产生新的硬阴影线；重叠投影只看可见外缘。若接地处仍有宽过渡，先比较 RT 合成前后，不要为了消除原版接触变暗而调锐度。性能另取没有截图和读回的稳态真实帧。
 
+## 统一光照：同一表面往返回归
+
+候选按两项独立开关接入，不改变现有用户配置。给准备命令加 `--raster-receivers`，粗网格可用当帧不透明三角形直接求值；加 `--regional-direct`，允许原生端在连续成功交付且依赖明确时只更新受影响区域。两者可组合，也可分别对照。普通客户端分别使用 JVM 参数 `-Dmcvulkanrt.visibleSurfaceShadow=true` 和环境变量 `RTR_RTXPT_REGIONAL_DIRECT=1`。1× 不分配归属附件；缺少见证、原生槽未就绪、材质或投影不符时保留完整主查询。增量路径不复用旧的共享输出包，仍单独刷新仅当前帧有效的直接光照。
+
+单独诊断时可加 `--lighting-budget-trace`，在本轮目录写入 `lighting-budget.csv`。`raster_primary_skipped` 是通过原生三角形检查后实际省掉的主查询，`primary_queried` 是回退查询，`rejected_owner` 是其中有归属记录但被拒绝的部分。没有绑定表面的帧不填这三列。统计不包含反射、折射或遮挡射线；配额不是毫秒，正式计时不传此开关。
+
+先准备两轮独立的 `CinematicAtmosphere` 隐藏验收：参考版和候选版使用同一关闭的原问题存档、相同分辨率、时间、两端机位和裁剪框。先用通过画质确认的同倍率包作参考，另用 1× 检查光照确实落在预定表面。工具只运行副本，保留原存档、预告片及本机取证文件不入库。机位和 ROI 用原故障记录的值，不从候选结果倒选。
+
+```console
+python tools/prepare_acceptance_suite.py --suite CinematicAtmosphere --composition-save <存档> --composition-pose 'x y z yaw pitch' --lighting-regression-end-pose 'x y z yaw pitch' --lighting-regression-roi x,y,w,h --lighting-regression-time 6000 --composition-frames 60 --width 2560 --height 1494 --shadow-scale 3
+python tools/start_acceptance_suite.py --descriptor <本轮 launch.json>
+python tools/check_unified_lighting_replay.py <候选 game/world-stages/dolly> <参考 game/world-stages/dolly> <标定点.json> <报告.csv>
+```
+
+往返以每个实际基础帧推进；开始、最远端以及回到原位均停留。两版必须输出相同机位、投影和 ROI，且真实原生包序号连续递增。ROI 从屏幕左上起，最多 131072 像素、总帧数为 24～96 的偶数。标定点文件是 JSON 数组，每项指定 `name`、原场景 `world` 三坐标、等长 `normal` 单位法线、`planeTolerance` 世界单位距离、`gainError`/`gainJump`（线性增益）、`rgbError`/`rgbJump`（8 位显示值）；动态叶面另设 `wind: true`，显露前允许的遮挡用 `occluded: [[开始帧, 结束帧]]` 明确列出。应覆盖原故障的直线两侧、暗叶/亮叶、镂空前后景、远近临界、斜面接缝及细小投影。工具反投影检查光栅归属，对同一世界点同时比较增益、光照后和最终画面，逐点输出偏差及运动突跳；不把全屏均值或读回性能当验收。
+
+`unifiedLightingGpuTest` 是独立的 OpenGL 离屏入口，包含亮度、遮挡、多层、运动和证书回退回归。它不能替代下文的完整原生测试：GL/D3D12 共享槽和尺寸切换必须由原生 JVM 宿主运行。普通 `test` 只跑无 GPU 的测试。`-PdebugLightingContract` 仅输出有界包元数据，不同步 GPU；实景路线之外默认不读回。接收平面捕获 alpha 的负号是当前四格连续表面的证书，不是负深度；几何比例使用绝对值。最终 PNG 用实际显示管线，额外增益诊断可能由严格路径复算；它只用于定位，不替代最终画面。
+
 ## 核对水体首界面
 
 `pool-side` 采样完成后，用 RTXPT 信号纹素中心和同帧相机矩阵核对首命中是否落在池外水界面。该验证将光子距离与 Minecraft 碰撞射线到实体方块面的距离分开：

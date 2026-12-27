@@ -21,6 +21,8 @@ public final class WorldStageSweep {
     private final int frames;
     private final boolean opticalMotion;
     private int next;
+    private static final boolean LIGHTING_REGRESSION=Boolean.getBoolean("mcvulkanrt.lightingRegression");
+    private static final int REGRESSION_HOLD=4;
 
     // Motion-probe sequence: three identical frames, two bidirectional subpixel
     // sweeps, a diagonal sweep and a final hold at the original pose.
@@ -63,7 +65,19 @@ public final class WorldStageSweep {
     private final Travel travel;
     private final int firstCapture;
     private final int lastCapture;
-    private double progress(){return (next-1)/(double)(frames-1);}
+    private double progress(){
+        return LIGHTING_REGRESSION?regressionPhase(next-1,frames):(next-1)/(double)(frames-1);
+    }
+    private static double regressionPhase(int index,int frames){
+        int half=(frames-3*REGRESSION_HOLD)/2;
+        if(index<REGRESSION_HOLD)return 0;
+        index-=REGRESSION_HOLD;
+        if(index<half)return (index+1)/(double)half;
+        index-=half;
+        if(index<REGRESSION_HOLD)return 1;
+        index-=REGRESSION_HOLD;
+        return Math.max(0,(half-index-1)/(double)half);
+    }
     private static final boolean BANK_MOTION=Boolean.getBoolean("mcvulkanrt.waterBankMotion");
     private static final boolean BANK_WALK=Boolean.getBoolean("mcvulkanrt.waterBankWalk");
     private static final boolean GRASS_STILL=Boolean.getBoolean("mcvulkanrt.grassStill");
@@ -159,6 +173,23 @@ public final class WorldStageSweep {
         String pose=System.getProperty("mcvulkanrt.capturePose");
         if(pose==null)throw new IllegalArgumentException("Missing capturePose: x y z yaw pitch");
         if (Boolean.getBoolean("mcvulkanrt.corridorProbe")) { CorridorCrossing.run(ctx,pose); return; }
+        if(LIGHTING_REGRESSION){
+            if(!DISTANT||!Files.isRegularFile(Path.of("distant.fixture")))
+                throw new IllegalStateException("Lighting regression requires the isolated distant.fixture world");
+            int frames=Integer.getInteger("mcvulkanrt.captureFrames",60);
+            if(frames<24||frames>96||(frames-3*REGRESSION_HOLD)%2!=0
+                    ||System.getProperty("mcvulkanrt.captureEndPose")==null
+                    ||System.getProperty("mcvulkanrt.captureLinearDolly")!=null
+                    ||System.getProperty("mcvulkanrt.captureFirstFrame")!=null||System.getProperty("mcvulkanrt.captureLastFrame")!=null)
+                throw new IllegalArgumentException("Lighting regression needs an end pose and an even 24..96 full-frame count");
+            var start=Travel.pose(pose);
+            var end=Travel.pose(System.getProperty("mcvulkanrt.captureEndPose"));
+            if(java.util.Arrays.equals(start,end))throw new IllegalArgumentException("Lighting regression needs two different poses");
+            CinematicAtmosphereGameTest.command(ctx,"gamerule minecraft:advance_time false","weather clear",
+                    "time set "+Integer.getInteger("mcvulkanrt.captureTime",6000));
+            capture(ctx,pose,frames,Path.of("world-stages","dolly").toAbsolutePath(),0,0);
+            return;
+        }
         int frames=Integer.getInteger("mcvulkanrt.captureFrames",1);
         int limit=DISTANT&&System.getProperty("mcvulkanrt.captureEndPose")!=null?360:120;
         if(frames<1 || frames>limit)throw new IllegalArgumentException("captureFrames must be 1.."+limit);

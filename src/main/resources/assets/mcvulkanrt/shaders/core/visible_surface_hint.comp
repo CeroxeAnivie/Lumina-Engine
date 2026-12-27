@@ -5,6 +5,8 @@ layout(location=1,binding=6) uniform sampler2D RasterGeometry;
 layout(location=2,binding=0,rgba32f) writeonly uniform image2D ReceiverHints;
 layout(location=3) uniform mat4 ViewFromClip;  // MC exact camera center with the raster's reverse-Z convention
 layout(location=7) uniform mat3 WorldFromView;
+layout(location=10,binding=7) uniform sampler2D RasterOwner;
+layout(location=11) uniform int HasOwners;
 
 bool finite3(vec3 v){return !any(isnan(v))&&!any(isinf(v));}
 vec3 reconstruct(vec2 pixel,ivec2 extent,float reverseDepth){
@@ -38,22 +40,33 @@ vec4 hint(ivec2 cell,ivec2 grid,ivec2 extent){
     // Require contributing samples to agree on one local receiver plane before
     // moving the sample to the exact RT ray. Never derive a plane across a depth edge.
     float residual=max(2.e-5,length(p)*8.e-7);
+    uint ticket=HasOwners!=0?floatBitsToUint(texelFetch(RasterOwner,nearest,0).r):0u;
+    if(ticket<0x00810000u || ticket>=0x40800000u)ticket=0u;
     for(int y=0;y<2;++y)for(int x=0;x<2;++x){
         float weight=(x==0?1.-fraction.x:fraction.x)*(y==0?1.-fraction.y:fraction.y);
         if(weight<=1.e-5)continue;
         vec3 q,m;
         if(!samplePlane(base+ivec2(x,y),extent,q,m)||dot(n,m)<.999||abs(dot(n,q-p))>residual)return vec4(0);
+        if(ticket!=0u && floatBitsToUint(texelFetch(RasterOwner,base+ivec2(x,y),0).r)!=ticket)ticket=0u;
     }
     vec3 d=normalize(reconstruct(centre,extent,1.));
     float a=dot(n,d);
     if(!finite3(d)||abs(a)<1.e-3)return vec4(0);
     float t=dot(n,p)/a;
-    return t>0.&&!isinf(t)?vec4(t,a>0.?-n:n):vec4(0);
+    // Negative distance tags a certified raster primitive, never a CPU hint.
+    // Leave uncertain footprints on the ordinary closest-hit path.
+    if(ticket!=0u&&t>0.&&!isinf(t)){
+        uint key=ticket-0x00800000u;
+        return vec4(-t,float(key>>16),float(key&65535u),float((n.x>0.?1:n.y>0.?2:3))*(a>0.?-1.:1.));
+    }
+    // A rejected owner is not a depth hint. Query once over the full range.
+    return HasOwners==0&&t>0.&&!isinf(t)?vec4(t,a>0.?-n:n):vec4(0);
 }
 void main(){
     ivec2 cell=ivec2(gl_GlobalInvocationID.xy),grid=imageSize(ReceiverHints);
     if(any(greaterThanEqual(cell,grid)))return;
     ivec2 extent=textureSize(RasterDepth,0);
-    bool compatible=all(equal(extent,textureSize(RasterGeometry,0)))&&all(lessThanEqual(grid,extent));
+    bool compatible=all(equal(extent,textureSize(RasterGeometry,0)))&&all(lessThanEqual(grid,extent))
+            &&(HasOwners==0||all(equal(extent,textureSize(RasterOwner,0))));
     imageStore(ReceiverHints,cell,compatible?hint(cell,grid,extent):vec4(0));
 }

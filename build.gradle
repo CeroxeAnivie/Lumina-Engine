@@ -55,7 +55,7 @@ loom.runs.configureEach {
                   'disableDielectricRefinement', 'disableLiquidMedia', 'disableLiquidBatching',
                   'disableLiquidSurface', 'disableShadowMotion', 'disableShadowReconstruction',
                   'disableEarlyRtSubmit', 'disableStagedBufferReuse', 'featureGeometryDisabled', 'vanillaWater',
-                  'debugWaterPhotonPath', 'debugReceiverTrace', 'capturePhotonOnly']) {
+                  'visibleSurfaceShadow', 'debugWaterPhotonPath', 'debugReceiverTrace', 'capturePhotonOnly']) {
         def selected = launchToggle(flag)
         if (selected != null) vmArg "-Dmcvulkanrt.${flag}=${selected}"
     }
@@ -99,10 +99,11 @@ loom.runs.configureEach {
         for (flag in ['combinedStress', 'combinedStressSavedWorld', 'acceptanceSuite',
                       'fastFlight', 'normalTerrain', 'creativeBenchmark', 'visibleAcceptance',
                       'manualAcceptanceOnly', 'rainShadowsAcceptance', 'lightBrightnessTest',
-                      'rtOnly', 'debugSpecularPlane', 'debugGlassDiagnostics', 'waterSweepTiming']) {
+                      'rtOnly', 'debugSpecularPlane', 'debugGlassDiagnostics', 'waterSweepTiming',
+                      'debugLightingContract', 'lightingRegression', 'distantTest']) {
             if (project.hasProperty(flag)) vmArg "-Dmcvulkanrt.${flag}=true"
         }
-        for (propertyName in ['stressTicks','acceptanceReleaseFile','benchmarkOutput','benchmarkRenderDistance','modelGlassFixtureSlab','captureWorldStages','capturePose','captureFrames','captureRoute','captureSteadySeconds']) {
+        for (propertyName in ['stressTicks','acceptanceReleaseFile','benchmarkOutput','benchmarkRenderDistance','modelGlassFixtureSlab','captureWorldStages','capturePose','captureFrames','captureRoute','captureSteadySeconds','captureEndPose','captureTime']) {
             if (project.hasProperty(propertyName)) vmArg '-Dmcvulkanrt.' + propertyName + '=' + project.property(propertyName)
         }
         for (propertyName in ['dielectricStageOutput','dielectricStagePhases','waterSweepRoute','waterSweepMotion','waterSweepSteadyTimingCycles',
@@ -279,6 +280,24 @@ test {
     maxHeapSize = '512m'
     systemProperty 'mcvulkanrt.frameGeneration', 'false'
     useJUnitPlatform { excludeTags 'native' }
+}
+tasks.register('unifiedLightingGpuTest', Test) {
+    group = 'verification'
+    description = 'Run packaged display shader receiver, motion and cutout regressions on a local OpenGL GPU'
+    dependsOn tasks.named('testClasses')
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform { includeTags 'native' }
+    filter {
+        includeTestsMatching 'top.ceroxe.mcvulkanrt.bridge.CutoutFootprintGpuTest'
+        // The GL/D3D12 session test in this class requires the dedicated native host.
+        includeTestsMatching 'top.ceroxe.mcvulkanrt.bridge.VisibleSurfaceHintsGpuTest.actualComputeBinaryMapsReverseDepthAndRejectsUnsupportedSites'
+        includeTestsMatching 'top.ceroxe.mcvulkanrt.bridge.VisibleSurfaceHintsGpuTest.exactPrimitiveProofNeverCrossesATriangleOrADepthBreak'
+        includeTestsMatching 'top.ceroxe.mcvulkanrt.renderer.ShadowHeightMotionGpuTest'
+    }
+    systemProperty 'mcvulkanrt.frameGeneration', 'false'
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+    maxParallelForks = 1
 }
 apply from: 'tools/acceptance-launch.gradle'
 apply from: 'tools/player-archive.gradle'

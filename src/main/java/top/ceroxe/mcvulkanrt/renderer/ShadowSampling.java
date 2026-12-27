@@ -5,13 +5,15 @@ import top.ceroxe.mcvulkanrt.bridge.TerrainFrame;
 
 /** Sizes the shared RT lighting grid; raster color, depth and output stay native. */
 public final class ShadowSampling {
+    private static final int NATIVE_MAX_EXTENT=16384;
+    private static final int REFINEMENT_MAX_AXIS_STRIDE=4;
     private ShadowSampling() {}
     public static int extent(int nativeExtent) {
         return extent(nativeExtent,RenderSettings.SHADOW_SCALE.value(),false);
     }
 
     static int extent(int nativeExtent,int divisor,boolean pixelAlignedTransmission) {
-        if (nativeExtent <= 0) throw new IllegalArgumentException("Empty native viewport");
+        if (nativeExtent<=0||divisor<=0) throw new IllegalArgumentException("Invalid viewport or sampling divisor");
         return pixelAlignedTransmission ? nativeExtent : 1 + (nativeExtent - 1) / divisor;
     }
 
@@ -24,7 +26,8 @@ public final class ShadowSampling {
 
     static boolean canRefineDirect(int width,int height,int viewportWidth,int viewportHeight) {
         if(width<=0||height<=0||viewportWidth<width||viewportHeight<height
-                ||viewportWidth>4L*width||viewportHeight>4L*height
+                ||viewportWidth>NATIVE_MAX_EXTENT||viewportHeight>NATIVE_MAX_EXTENT
+                ||viewportWidth>(long)REFINEMENT_MAX_AXIS_STRIDE*width||viewportHeight>(long)REFINEMENT_MAX_AXIS_STRIDE*height
                 ||(viewportWidth==width&&viewportHeight==height))return false;
         long rays=(long)Math.ceilDiv(viewportWidth,width)*Math.ceilDiv(viewportHeight,height);
         long texels=(long)width*height;

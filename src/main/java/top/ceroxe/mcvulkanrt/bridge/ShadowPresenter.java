@@ -79,6 +79,17 @@ public final class ShadowPresenter implements AutoCloseable {
         return p;
     }
     private static RenderPipeline compositePipeline(boolean specular,boolean penumbra,boolean opticalDiffuse,boolean mineralOnly,int trace,boolean inlineReceiver,Coverage coverage,boolean identity){
+        return compositePipeline(specular,penumbra,opticalDiffuse,mineralOnly,trace,inlineReceiver,coverage,identity,false);
+    }
+    private static final RenderPipeline[] CONTINUOUS_PIPELINES=new RenderPipeline[64];
+    private static RenderPipeline continuousPipeline(int key,boolean witnesses){
+        int index=key|(witnesses?32:0);
+        var p=CONTINUOUS_PIPELINES[index];
+        if(p==null)p=CONTINUOUS_PIPELINES[index]=compositePipeline((key&1)!=0,(key&2)!=0,true,false,0,false,
+                witnesses?Coverage.WITNESSES:Coverage.NONE,(key&16)!=0,true);
+        return p;
+    }
+    private static RenderPipeline compositePipeline(boolean specular,boolean penumbra,boolean opticalDiffuse,boolean mineralOnly,int trace,boolean inlineReceiver,Coverage coverage,boolean identity,boolean sharedSheet){
         boolean layers=coverage==Coverage.LAYERS,witnesses=coverage==Coverage.WITNESSES;
         var bindings=BindGroupLayout.builder().withSampler("InSampler").withSampler("DepthSampler").withSampler("NativeSampler")
                 .withSampler("DirectRefinementSampler")
@@ -96,13 +107,14 @@ public final class ShadowPresenter implements AutoCloseable {
         }
         if(layers)pipeline.withShaderDefine("CUTOUT_LAYERS");
         if(witnesses)pipeline.withShaderDefine("CUTOUT_WITNESSES");
+        if(sharedSheet)pipeline.withShaderDefine("CONTINUOUS_SHEET");
         if(trace!=0)pipeline.withShaderDefine("RECEIVER_TRACE",trace);
         if(mineralOnly)pipeline.withShaderDefine("MINERAL_RECEIVER");
         if(inlineReceiver)pipeline.withShaderDefine("INLINE_RECEIVER_PLANE");
         return pipeline
             .withLocation(Identifier.fromNamespaceAndPath("mcvulkanrt", "pipeline/terrain_shadow"+(specular?"_specular":"")
                     +(penumbra?"_penumbra":"")+(opticalDiffuse?"_optical_diffuse":"")+(mineralOnly?"_mineral":"")+(trace==0?"":"_trace"+trace)+(inlineReceiver?"_inline_receiver":"")
-                    +(layers?"_layers":witnesses?"_witnesses":"")+(identity?"_identity":"")))
+                     +(layers?"_layers":witnesses?"_witnesses":"")+(identity?"_identity":"")+(sharedSheet?"_continuous":"")))
             .withVertexShader(Identifier.fromNamespaceAndPath("mcvulkanrt",layers?"core/cutout_tiles":"core/screenquad"))
             .withFragmentShader(Identifier.fromNamespaceAndPath("mcvulkanrt", "core/terrain_shadow"))
             .withShaderDefine("DEBUG_SPECULAR",SPECULAR_DIAGNOSTIC?1:0)
@@ -119,6 +131,15 @@ public final class ShadowPresenter implements AutoCloseable {
         var device=RenderSystem.getDevice();
         for(var pipeline:PIPELINES)if(pipeline!=null)device.precompilePipeline(pipeline);
         for(var pipeline:INLINE_RECEIVER_PIPELINES)if(pipeline!=null)device.precompilePipeline(pipeline);
+        if(SUPPORTS_RECEIVER){
+            device.precompilePipeline(OpticalReceiverReconstruction.CONTINUOUS);
+            device.precompilePipeline(OpticalReceiverReconstruction.CONTINUOUS_CUTOUT);
+            for(int signals=0;signals<4;signals++)for(int identity=0;identity<=16;identity+=16){
+                int key=signals|4|identity;
+                device.precompilePipeline(continuousPipeline(key,false));
+                device.precompilePipeline(continuousPipeline(key,true));
+            }
+        }
     }
     private GpuTexture mask,specular,penumbra,directRefinement,indirect,receiverDistance;
     private GpuTextureView maskView,specularView,penumbraView,dielectricView,dielectricRefinementView,
@@ -399,15 +420,18 @@ public final class ShadowPresenter implements AutoCloseable {
                 var depth=target.getDepthTextureView();
                 var sampler=RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
                 var planes=opticalReconstruction.reserve(receiverDistanceView,depth);
+                boolean continuous=needsCoarseReconstruction(mask.getWidth(0),mask.getHeight(0),target.width,target.height);
+                boolean witnesses=continuous&&CutoutLayers.pending(target.width,target.height);
                 boolean drawn=false;
                 try{
                     try(var pass=encoder.createRenderPass(()->"MCVulkanRT optical receiver planes",planes.view,java.util.Optional.empty())){
-                        pass.setPipeline(OpticalReceiverReconstruction.RECEIVER);
+                        pass.setPipeline(!continuous?OpticalReceiverReconstruction.RECEIVER:witnesses
+                                ?OpticalReceiverReconstruction.CONTINUOUS_CUTOUT:OpticalReceiverReconstruction.CONTINUOUS);
                         pass.setUniform("OpticalFrame",cameraUniform);
                         pass.bindTexture("ReceiverDistanceSampler",receiverDistanceView,sampler);
                         pass.bindTexture("ReceiverMotionSampler",TerrainDiffuseReceiver.motion(),sampler);
                         pass.bindTexture("DepthSampler",depth,sampler);
-                        pass.draw(3,1,0,0);
+                        if(witnesses)CutoutLayers.drawReceiverWitnesses(pass);else pass.draw(3,1,0,0);
                     }
                     drawn=true;
                 }finally{opticalReconstruction.finish(planes,drawn);}
@@ -599,7 +623,10 @@ public final class ShadowPresenter implements AutoCloseable {
             boolean witnesses=!layers&&opticalDiffuse!=null&&!inlineReceiver
                     &&(mask.getWidth(0)!=target.width||mask.getHeight(0)!=target.height)
                     &&CutoutLayers.pending(target.width,target.height);
+            boolean coarseSheet=!layers&&opticalDiffuse!=null&&!inlineReceiver
+                    &&needsCoarseReconstruction(mask.getWidth(0),mask.getHeight(0),target.width,target.height);
             var pipeline=trace!=0?ReceiverTrace.pipeline(trace,useSpecular,penumbraValid,identity,witnesses)
+                    :coarseSheet?continuousPipeline(key,witnesses)
                     :layers||witnesses?coveragePipeline(key,inlineReceiver,layers)
                     :inlineReceiver?INLINE_RECEIVER_PIPELINES[signals]
                     :PIPELINES[key];

@@ -134,6 +134,8 @@ def verify_suite(manifest, descriptor, log, flags, fixture):
             if route_flags:
                 counts = [int(stop.split('|')[3]) for stop in route_flags[-1].split(';')]
             capture_root = Path(manifest['runDirectory']) / 'world-stages'
+            if '-Dmcvulkanrt.lightingRegression=true' in flags:
+                capture_root /= 'dolly'
             for stop, count in enumerate(counts):
                 capture = capture_root / f'stop-{stop}' if route_flags else capture_root
                 for frame in range(count):

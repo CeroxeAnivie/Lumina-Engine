@@ -50,9 +50,16 @@ public final class OfflineShaders {
                 build.shader("visible_surface_hint", "comp");
                 return;
             }
-            if (args[3].equals("terrain-shadow")) {
+            if (args[3].equals("terrain-shadow") || args[3].equals("lighting")) {
                 // Targeted rebuild against the existing, matching world-fog fixture.
                 build.worldFog = Files.readString(output.resolve("fixtures/assets/minecraft/shaders/include/fog.glsl"), UTF_8);
+                if (args[3].equals("lighting")) {
+                    build.lightingReceivers();
+                    // receiver_fill imports surface_correspondence in these fragment stages only.
+                    build.shader("terrain_fill_resolve", "fsh");
+                    build.shader("dielectric_composite", "fsh", Map.of(), Set.of("TRANSMITTED_FILL"));
+                    build.shader("dielectric_composite", "fsh", Map.of(), Set.of("WATER_PATH_TRACE", "TRANSMITTED_FILL"));
+                }
                 build.terrainShadows();
                 return;
             }
@@ -127,7 +134,7 @@ public final class OfflineShaders {
             shader("dielectric_composite",stage,Map.of(),Set.of("WATER_PATH_TRACE","TRANSMITTED_FILL"));
         }
         shader("frame_generation_motion", "comp");
-        shader("visible_surface_hint", "comp");
+        lightingReceivers();
         for (var batch : List.<Map<String, String>>of(Map.of(),
                 Map.of("BATCH_SECTIONS", Integer.toString(DisplayShaderLayout.LIQUID_BATCH_SECTIONS)))) {
             shader("liquid_boundary", "vsh", batch, Set.of());
@@ -137,7 +144,6 @@ public final class OfflineShaders {
             shader("liquid_boundary", "vsh", batch, Set.of("SURFACE_PASS","WATER_PATH_TRACE"));
             shader("liquid_surface", "fsh", batch, Set.of("SURFACE_PASS","WATER_PATH_TRACE"));
         }
-        shader("optical_receiver", "fsh");
         for (var stage : List.of("vsh", "fsh")) {
             shader("terrain_diffuse_receiver", stage);
             shader("terrain_diffuse_receiver", stage, Map.of("ALPHA_CUTOUT", "0.5"), Set.of());
@@ -154,6 +160,23 @@ public final class OfflineShaders {
                     shader("terrain_diffuse_receiver",stage,defines,flags);
         }
         terrainShadows();
+    }
+
+    private void lightingReceivers() throws IOException {
+        shader("visible_surface_hint", "comp");
+        shader("optical_receiver", "fsh");
+        shader("optical_receiver", "fsh", Map.of(), Set.of("CONTINUOUS_SHEET"));
+        shader("optical_receiver", "fsh", Map.of(), Set.of("CONTINUOUS_SHEET", "CUTOUT_WITNESSES"));
+        for (var stage : List.of("vsh", "fsh")) {
+            for (var flags : List.of(Set.of("RECEIVER_OWNER"), Set.of("RECEIVER_OWNER", "DRY_RELIEF"))) {
+                shader("terrain_diffuse_receiver", stage, Map.of(), flags);
+                shader("terrain_diffuse_receiver", stage, Map.of("ALPHA_CUTOUT", "0.5"), flags);
+            }
+            for (var flags : List.of(Set.of("RECEIVER_OWNER", "CUTOUT_LAYERS"),
+                    Set.of("RECEIVER_OWNER", "CUTOUT_LAYERS", "DRY_RELIEF"))) {
+                shader("terrain_diffuse_receiver", stage, Map.of("ALPHA_CUTOUT", "0.5"), flags);
+            }
+        }
     }
 
     private void terrainShadows() throws IOException {
@@ -176,6 +199,10 @@ public final class OfflineShaders {
                     shader("terrain_shadow", "fsh", defines, Set.of("RECEIVER_IDENTITY","CUTOUT_LAYERS"));
                     shader("terrain_shadow", "fsh", defines, Set.of("INLINE_RECEIVER_PLANE"));
                     shader("terrain_shadow", "fsh", defines, Set.of("INLINE_RECEIVER_PLANE","CUTOUT_LAYERS"));
+                    shader("terrain_shadow", "fsh", defines, Set.of("CONTINUOUS_SHEET"));
+                    shader("terrain_shadow", "fsh", defines, Set.of("CONTINUOUS_SHEET","RECEIVER_IDENTITY"));
+                    shader("terrain_shadow", "fsh", defines, Set.of("CONTINUOUS_SHEET","CUTOUT_WITNESSES"));
+                    shader("terrain_shadow", "fsh", defines, Set.of("CONTINUOUS_SHEET","RECEIVER_IDENTITY","CUTOUT_WITNESSES"));
                     for (int plane = 1; plane <= 5; plane++) {
                         defines.put("RECEIVER_TRACE", Integer.toString(plane));
                         shader("terrain_shadow", "fsh", defines, Set.of());
@@ -210,6 +237,20 @@ public final class OfflineShaders {
             processedSources.add(file);
         }
         source = expandImports(source,0);
+        if(name.equals("terrain_diffuse_receiver") && flags.contains("RECEIVER_OWNER")){
+            // Occupy the std140 hole at 68, preserving all vanilla offsets.
+            source=source.replaceFirst("(float\\s+ChunkVisibility\\s*;)","$1 uint ReceiverDrawBase;");
+            if(stage.equals("fsh"))source=requireReplace(source,"void main() {", """
+                    layout(location=3) out float receiverOwner;
+                    void main() {
+                        receiverOwner=0.;
+                    #ifndef ALPHA_CUTOUT
+                        // All codes are normal finite floats; never use NaNs as payloads.
+                        if(ReceiverDrawBase!=0u && gl_PrimitiveID>=0 && uint(gl_PrimitiveID)<65535u)
+                            receiverOwner=uintBitsToFloat(0x00800000u+ReceiverDrawBase+uint(gl_PrimitiveID));
+                    #endif
+                    """);
+        }
         if (interlockFragment(name, stage, flags))
             source=VERSION.matcher(source).replaceFirst("$0#extension GL_ARB_fragment_shader_interlock : require\n"
                     + "layout(pixel_interlock_unordered) in;\n");

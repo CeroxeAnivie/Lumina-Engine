@@ -301,9 +301,9 @@ final class NativeLightingDriver implements AutoCloseable {
     }
     private static void validateEvidence(LightingFrameLease.Frame frame,RenderFrameRequest request,
             NativeLightingPlan plan,long generation){
-        if(frame.sequence()!=request.sequence()||frame.sceneRevision()!=request.minimumSceneRevision()
-                ||frame.width()!=plan.width()||frame.height()!=plan.height()||!request.clock().equals(frame.clock())
-                ||frame.width()!=request.width()||frame.height()!=request.height()||frame.attributeGeneration()!=generation)
+        if(frame.sequence()!=request.sequence()||!request.clock().equals(frame.clock())
+                ||!frame.matchesContent(request.minimumSceneRevision(),generation,request.width(),request.height())
+                ||frame.width()!=plan.width()||frame.height()!=plan.height())
             throw new IllegalStateException("Lighting packet differs from submitted raster, scene or attributes");
         // Basis/FOV submissions have no host raster. They can transfer a lease,
         // but cannot supply evidence to the exact-projection terrain presenter.
@@ -354,6 +354,13 @@ final class NativeLightingDriver implements AutoCloseable {
     Future<Packet> prepare(RenderFrameRequest request,NativeLightingPlan requested,
             NativeLightingPublication attributes,List<SparseLightSource> blocks,List<SparseLightSource> dynamic,
             BlockLightIndex.SectionRange receiverRange,Duration timeout,LightingFrameTiming timing,VisibleSurfaceShadowTarget visibleSurface) {
+        return prepareWithRaster(request,requested,attributes,blocks,dynamic,receiverRange,timeout,timing,
+                visibleSurface==null?null:CompletableFuture.completedFuture(visibleSurface),null);
+    }
+    Future<Packet> prepareWithRaster(RenderFrameRequest request,NativeLightingPlan requested,
+            NativeLightingPublication attributes,List<SparseLightSource> blocks,List<SparseLightSource> dynamic,
+            BlockLightIndex.SectionRange receiverRange,Duration timeout,LightingFrameTiming timing,
+            CompletableFuture<VisibleSurfaceShadowTarget> raster,long[] owners) {
         live();
         if(current!=null||retiring!=null||discarding!=null||discardedPacket!=null)
             throw new IllegalStateException("Previous lighting frame still owned by producer");
@@ -366,6 +373,7 @@ final class NativeLightingDriver implements AutoCloseable {
         current=owner.submit(()->{
             boolean applying=true;
             boolean attached=false;
+            VisibleSurfaceShadowTarget visibleSurface=null;
             try {
             if(timing!=null)timing.workerStart=System.nanoTime();
             if(asyncClosing)throw new CancellationException("Client shutdown started before the lighting frame");
@@ -404,13 +412,23 @@ final class NativeLightingDriver implements AutoCloseable {
                     "receiverLightRange",receiverRange,"timeoutMs",timeout.toMillis(),
                     "consumerScheduling",offer==null?"renderer.trySubmit":"ORDERED lighting.trySubmitLighting");
             ComponentTiming.end("api.sceneAndAttributes",started);
+            if(raster!=null){
+                // Wait only for the render thread to enqueue its signal, never for
+                // GPU completion. An abandoned world draw cannot pin this owner.
+                long wait=ComponentTiming.start();
+                try{visibleSurface=raster.completeOnTimeout(null,Math.min(timeout.toNanos(),TimeUnit.MILLISECONDS.toNanos(50)),
+                        TimeUnit.NANOSECONDS).join();}
+                finally{ComponentTiming.end("api.rasterAdmission",wait);}
+            }
             long deadline=System.nanoTime()+timeout.toNanos();
             Renderer.FrameSubmissionResult submission;
             long admissionStarted=ComponentTiming.start();
             if(timing!=null)timing.submitStart=admissionStarted;
             if(!startupComplete)startupStage(StartupStage.SUBMIT);
             if(visibleSurface!=null)try{
-                sharedSurface.publishVisibleSurfaceShadowTarget(visibleSurface);attached=true;
+                if(owners==null||owners.length==0)sharedSurface.publishVisibleSurfaceShadowTarget(visibleSurface);
+                else sharedSurface.publishRasterReceivers(visibleSurface,owners);
+                attached=true;
             }catch(RuntimeException|LinkageError rejected){
                 top.ceroxe.mcvulkanrt.MCVulkanRTClient.LOG.debug("Optional visible-surface input rejected; using ordinary lighting",rejected);
             }
@@ -521,6 +539,7 @@ final class NativeLightingDriver implements AutoCloseable {
                         "request",request,"exception",failure.getClass().getName()+":"+failure.getMessage());
                 throw failure;
             }finally{
+                if(raster!=null&&visibleSurface==null){raster.complete(null);visibleSurface=raster.getNow(null);}
                 if(visibleSurface!=null&&lighting!=null)try{
                     if(attached)lighting.clearVisibleSurfaceShadow();
                     else sharedSurface.abandonVisibleSurfaceShadowTarget(visibleSurface,true);

@@ -134,6 +134,21 @@ class ShadowReconstructionGpuTest {
             assertEquals(GL_NO_ERROR,glGetError());
             // xyz are affine depth coefficients, w is depth evaluated at the coarse NDC centre.
             // At right the RT plane through (.25,0,.5) is z=.6875-.75*x, evaluated at x=.5.
+            if(Boolean.getBoolean("mcvulkanrt.traceMappedPlane")){
+                float[] actualMotion=new float[8*4*4],actualDepth=new float[8*4];
+                GL45.glGetTextureImage(motion,0,GL_RGBA,GL_FLOAT,actualMotion);
+                GL45.glGetTextureImage(depth,0,GL_RED,GL_FLOAT,actualDepth);
+                System.err.printf("MAPPED_NORMAL source=%s guide=%s result=%s%n",
+                        getClass().getClassLoader().getResource("assets/mcvulkanrt/shaders/core/optical_receiver.fsh"),
+                        shader.contains("#define RASTER_PLANE_GUIDE"),java.util.Arrays.toString(result));
+                for(String sampler:samplers){
+                    int loc=glGetUniformLocation(pipeline,sampler);
+                    System.err.printf("%s location=%d unit=%d%n",sampler,loc,loc<0?-1:glGetUniformi(pipeline,loc));
+                }
+                for(int i=0;i<32;i++)System.err.printf("texel=%d,%d motion=%s depth=%g%n",i%8,i/8,
+                        java.util.Arrays.toString(java.util.Arrays.copyOfRange(actualMotion,4*i,4*i+4)),actualDepth[i]);
+                assertEquals(GL_NO_ERROR,glGetError());
+            }
             assertArrayEquals(new float[]{0,0,.5f,.5f, -.75f,0,.6875f,.3125f},result,1.e-5f,
                     "Only the depth-matched left receiver may replace the mapped RT normal");
         } finally {GL.setCapabilities(null);GLFW.glfwMakeContextCurrent(0);GLFW.glfwDestroyWindow(window);GLFW.glfwTerminate();}

@@ -158,6 +158,9 @@ final class CutoutLayers {
         try{pass.draw(layers?6*tiles:3,1,0,0);}
         finally{release();}
     }
+    // Coarse certificate producer only inspects the immutable coverage. Its
+    // render target is the lighting grid, not the native cutout tile grid.
+    static void drawReceiverWitnesses(RenderPass pass){draw(pass,false);}
     // Lighting can read witnesses in other pixels (including outside an active
     // tile). Keep the opaque depth and motion immutable until all lamps resolve.
     static void publishOwners(com.mojang.blaze3d.systems.CommandEncoder encoder,GpuTextureView depth){

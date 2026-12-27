@@ -38,6 +38,17 @@ public final class TerrainDiffuseReceiver {
     private static final RenderPipeline TRANSLUCENT_MAPPED=variant(RenderPipelines.TRANSLUCENT_TERRAIN,true,true,false);
     private static final RenderPipeline LAYERS=variant(RenderPipelines.CUTOUT_TERRAIN,true,false,true,true);
     private static final RenderPipeline DRY_LAYERS=variant(RenderPipelines.CUTOUT_TERRAIN,true,true,true,true);
+    private static final class Owners {
+        static final RenderPipeline SOLID=variant(RenderPipelines.SOLID_TERRAIN,false,false,true,false,true),
+                DRY=variant(RenderPipelines.SOLID_TERRAIN,false,true,true,false,true),
+                CUTOUT=variant(RenderPipelines.CUTOUT_TERRAIN,true,false,true,false,true),
+                FOLIAGE=variant(RenderPipelines.CUTOUT_TERRAIN,true,true,true,false,true),
+                LAYERS=variant(RenderPipelines.CUTOUT_TERRAIN,true,false,true,true,true),
+                DRY_LAYERS=variant(RenderPipelines.CUTOUT_TERRAIN,true,true,true,true,true);
+    }
+    private static GpuTexture ownerTexture;
+    private static GpuTextureView ownerView;
+    private static boolean recordOwners,ownerUnavailable;
     public static void precompileSteadyPipelines(){
         var device=RenderSystem.getDevice();
         device.precompilePipeline(SOLID);device.precompilePipeline(CUTOUT);
@@ -72,7 +83,7 @@ public final class TerrainDiffuseReceiver {
 
     private TerrainDiffuseReceiver() {}
 
-    public static void beginFrame() { active = false; rasterDepth=null; mineralReceiver=false; detail=null; illumination=null; atlasPages=drawAtlas=null;
+    public static void beginFrame() { active = recordOwners=false; rasterDepth=null; mineralReceiver=false; detail=null; illumination=null; atlasPages=drawAtlas=null;
         detailLatched=false;wind=TerrainWind.Frame.STILL; }
 
     public static RenderPass beginOpaque(CommandEncoder encoder, Supplier<String> label, GpuTextureView color,
@@ -91,6 +102,20 @@ public final class TerrainDiffuseReceiver {
                 && atlasView.texture()==blocks.getTexture()?ReceiverAtlas.lookup(blocks):null;
         var descriptor=RenderPassDescriptor.create(label).withColorAttachment(color, clear)
                 .withColorAttachment(view, Optional.of(CLEAR)).withColorAttachment(motionView, Optional.of(CLEAR));
+        recordOwners=!ownerUnavailable&&!GRASS_DIAGNOSTICS&&TerrainBridge.capturesVisibleSurface();
+        if(recordOwners){
+            if(ownerView==null)try{
+                var device=RenderSystem.getDevice();
+                ownerTexture=device.createTexture(()->"MCVulkanRT current triangle owner",
+                        GpuTexture.USAGE_RENDER_ATTACHMENT|GpuTexture.USAGE_TEXTURE_BINDING,GpuFormat.R32_FLOAT,width,height,1,1);
+                ownerView=device.createTextureView(ownerTexture);
+            }catch(RuntimeException|LinkageError failure){
+                if(ownerTexture!=null){ownerTexture.close();ownerTexture=null;}
+                recordOwners=false;ownerUnavailable=true;
+                top.ceroxe.mcvulkanrt.MCVulkanRTClient.LOG.warn("Raster owner attachment unavailable; using native primary queries",failure);
+            }
+            if(recordOwners)descriptor=descriptor.withColorAttachment(ownerView,Optional.of(CLEAR));
+        }
         if(GRASS_DIAGNOSTICS)for(var diagnosticView:grassDiagnosticViews)descriptor=descriptor.withColorAttachment(diagnosticView,Optional.of(CLEAR));
         CutoutLayers.begin(color,depth);
         try {
@@ -225,6 +250,13 @@ public final class TerrainDiffuseReceiver {
             if(detail!=null && original==RenderPipelines.CUTOUT_TERRAIN) return FOLIAGE_ONLY;
             return original;
         }
+        if(recordOwners){
+            if(original==RenderPipelines.SOLID_TERRAIN)return detail!=null?Owners.DRY:Owners.SOLID;
+            if(original==RenderPipelines.CUTOUT_TERRAIN){
+                if(CutoutLayers.writing())return detail!=null?Owners.DRY_LAYERS:Owners.LAYERS;
+                return detail!=null?Owners.FOLIAGE:Owners.CUTOUT;
+            }
+        }
         if (original == RenderPipelines.SOLID_TERRAIN) return detail!=null ? DRY:SOLID;
         if(original==RenderPipelines.CUTOUT_TERRAIN && CutoutLayers.writing())return detail!=null?DRY_LAYERS:LAYERS;
         if (original == RenderPipelines.CUTOUT_TERRAIN) return detail!=null ? FOLIAGE:CUTOUT;
@@ -232,6 +264,14 @@ public final class TerrainDiffuseReceiver {
     }
 
     public static void bindDetail(RenderPass pass,RenderPipeline selected) {
+        if(recordOwners){
+            if(selected==Owners.SOLID)selected=SOLID;
+            else if(selected==Owners.DRY)selected=DRY;
+            else if(selected==Owners.CUTOUT)selected=CUTOUT;
+            else if(selected==Owners.FOLIAGE)selected=FOLIAGE;
+            else if(selected==Owners.LAYERS)selected=LAYERS;
+            else if(selected==Owners.DRY_LAYERS)selected=DRY_LAYERS;
+        }
         if(selected==SOLID || selected==CUTOUT || selected==DRY || selected==FOLIAGE || selected==LAYERS || selected==DRY_LAYERS){
             // The draw atlas itself is never the size of its page table. Its
             // extent tells the shader to skip the fetch on co-sited solids.
@@ -259,8 +299,11 @@ public final class TerrainDiffuseReceiver {
         return variant(original,cutout,detail,receiver,false);
     }
     private static RenderPipeline variant(RenderPipeline original, boolean cutout, boolean detail, boolean receiver,boolean layers) {
+        return variant(original,cutout,detail,receiver,layers,false);
+    }
+    private static RenderPipeline variant(RenderPipeline original, boolean cutout, boolean detail, boolean receiver,boolean layers,boolean owner) {
         boolean translucent=original==RenderPipelines.TRANSLUCENT_TERRAIN;
-        var builder = RenderPipeline.builder().withLocation(id("pipeline/terrain_diffuse_receiver_" + (translucent?"translucent":cutout ? "cutout" : "solid")+(detail?"_relief":"")+(receiver?"":"_only")+(layers?"_layers":"")))
+        var builder = RenderPipeline.builder().withLocation(id("pipeline/terrain_diffuse_receiver_" + (translucent?"translucent":cutout ? "cutout" : "solid")+(detail?"_relief":"")+(receiver?"":"_only")+(layers?"_layers":"")+(owner?"_owner":"")))
                 .withVertexShader(SHADER).withFragmentShader(SHADER)
                 .withPrimitiveTopology(original.getPrimitiveTopology()).withCull(original.isCull())
                 .withDepthStencilState(original.getDepthStencilState())
@@ -272,6 +315,8 @@ public final class TerrainDiffuseReceiver {
             if(GRASS_DIAGNOSTICS)for(int i=0;i<grassDiagnostics.length;i++)
                 builder.withColorTargetState(3+i,new ColorTargetState(Optional.empty(),TRACE_FORMAT,ColorTargetState.WRITE_ALL));
         } else builder.withShaderDefine("COLOR_ONLY");
+        if(owner)builder.withShaderDefine("RECEIVER_OWNER").withColorTargetState(3,
+                new ColorTargetState(Optional.empty(),GpuFormat.R32_FLOAT,ColorTargetState.WRITE_ALL));
         original.getBindGroupLayouts().forEach(builder::withBindGroupLayout);
         if(receiver)builder.withBindGroupLayout(com.mojang.blaze3d.pipeline.BindGroupLayout.builder()
                 .withSampler("ReceiverAtlasSampler").build());
@@ -290,6 +335,8 @@ public final class TerrainDiffuseReceiver {
 
     private static Identifier id(String path) { return Identifier.fromNamespaceAndPath("mcvulkanrt", path); }
     static GpuTextureView motion() { return active ? motionView : null; }
+    static GpuTextureView owner() {return active&&recordOwners?ownerView:null;}
+    public static boolean ownerSupported(){return !ownerUnavailable&&!GRASS_DIAGNOSTICS;}
     static GpuTextureView currentDepth() { return active ? rasterDepth : null; }
     static GpuTextureView current() { return active ? view : null; }
     public static boolean needsMineralReceiver() { return mineralReceiver; }
@@ -310,6 +357,8 @@ public final class TerrainDiffuseReceiver {
     private static void releaseTarget() {
         active = false;
         rasterDepth=null;
+        if(ownerView!=null){ownerView.close();ownerView=null;}
+        if(ownerTexture!=null){ownerTexture.close();ownerTexture=null;}
         if (motionView != null) { motionView.close(); motionView=null; }
         if (motion != null) { motion.close(); motion=null; }
         if (view != null) { view.close(); view = null; }
