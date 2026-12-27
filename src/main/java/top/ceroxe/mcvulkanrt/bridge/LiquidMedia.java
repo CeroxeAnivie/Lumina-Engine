@@ -1,5 +1,7 @@
 package top.ceroxe.mcvulkanrt.bridge;
 
+import top.ceroxe.mcvulkanrt.diagnostics.StageTiming;
+
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
@@ -283,7 +285,7 @@ public final class LiquidMedia {
         FRAME_DATA.flip();
         uniform=encoder.transientMemory().uploadGpu(FRAME_DATA,256,GpuBuffer.USAGE_UNIFORM);
         var sampler=RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
-        if(interior!=null)try(var pass=encoder.createRenderPass(()->"MCVulkanRT liquid interior",opticalView,Optional.empty())){
+        if(interior!=null)try(var timing=StageTiming.gl("liquid.interior");var pass=encoder.createRenderPass(()->"MCVulkanRT liquid interior",opticalView,Optional.empty())){
             pass.setPipeline(INTERIOR);pass.setUniform("LiquidFrame",uniform);pass.bindTexture("DepthSampler",absorptionDepth,sampler);pass.draw(3,1,0,0);
         }
         batchSections = target.getColorTexture() instanceof com.mojang.blaze3d.opengl.GlTexture
@@ -305,14 +307,14 @@ public final class LiquidMedia {
         if(selected>0){
             terrainProjection=RenderSystem.getProjectionMatrixBuffer();
             sectionData.limit(sectionBytes).position(0);sections=encoder.transientMemory().uploadGpu(sectionData,256,GpuBuffer.USAGE_UNIFORM);
-            try(var pass=encoder.createRenderPass(()->"MCVulkanRT analytical liquid boundaries",opticalView,interior==null?Optional.of(ZERO_OPTICAL):Optional.empty())){
+            try(var timing=StageTiming.gl("liquid.boundaries");var pass=encoder.createRenderPass(()->"MCVulkanRT analytical liquid boundaries",opticalView,interior==null?Optional.of(ZERO_OPTICAL):Optional.empty())){
                 pass.setPipeline(batchSections ? BATCH_BOUNDARY : BOUNDARY);pass.setUniform("LiquidFrame",uniform);pass.bindTexture("DepthSampler",absorptionDepth,sampler);
                 drawSections(pass);
             }
         }
         // Straight liquid segments have exact raster receiver depth and include a haze source
         // term. The coarse native signal contains transmittance only and resolves interfaces separately.
-                try(var pass=encoder.createRenderPass(()->"MCVulkanRT liquid absorption",target.getColorTextureView(),Optional.empty())){
+                try(var timing=StageTiming.gl("liquid.absorption");var pass=encoder.createRenderPass(()->"MCVulkanRT liquid absorption",target.getColorTextureView(),Optional.empty())){
             pass.setPipeline(COMPOSITE);pass.setUniform("LiquidFrame",uniform);pass.bindTexture("NativeSampler",sceneView,sampler);pass.bindTexture("OpticalDepthSampler",opticalView,sampler);
             if(!absorptionArea.isFull())pass.enableScissor(absorptionArea.left,absorptionArea.bottom,
                     absorptionArea.right-absorptionArea.left,absorptionArea.top-absorptionArea.bottom);
@@ -363,7 +365,9 @@ public final class LiquidMedia {
             WorldFrameCapture.texture("08a-traced-interface",dielectricRadiance.texture());
             WorldFrameCapture.signal("08b-interface-radiance-distance",dielectricRadiance.texture());
             if(dielectricRefinement!=null)WorldFrameCapture.signal("08c-interface-refinement",dielectricRefinement.texture());
-            dielectricCoverage=DIELECTRIC.draw(target,camera,terrainView,dielectricRadiance,dielectricRefinement,frame);
+            try(var timing=StageTiming.render("optics.dielectricInclusive")){
+                dielectricCoverage=DIELECTRIC.draw(target,camera,terrainView,dielectricRadiance,dielectricRefinement,frame);
+            }
             WorldFrameCapture.texture("09-after-dielectric",target.getColorTexture());
             WorldFrameCapture.interfaceDepth("09-after-dielectric-depth",target.getDepthTexture());
             if(dielectricCoverage!=null)WorldFrameCapture.texture("09a-interface-coverage",dielectricCoverage.texture());
@@ -438,7 +442,7 @@ public final class LiquidMedia {
                     }
                     trace.capture();
                 }
-            }else try(var pass=encoder.createRenderPass(()->"MCVulkanRT liquid interface",target.getColorTextureView(),Optional.empty(),surfaceDepthView,OptionalDouble.of(0))){
+            }else try(var timing=StageTiming.gl("liquid.interface");var pass=encoder.createRenderPass(()->"MCVulkanRT liquid interface",target.getColorTextureView(),Optional.empty(),surfaceDepthView,OptionalDouble.of(0))){
                 pass.setPipeline(SURFACE_PIPELINES[batchSections?1:0]);pass.setUniform("LiquidFrame",uniform);
                 pass.setUniform("Globals",RenderSystem.getGlobalSettingsUniform());pass.setUniform("Projection",terrainProjection);
                 bindSurfaceTextures(pass,visibilityDepthView);

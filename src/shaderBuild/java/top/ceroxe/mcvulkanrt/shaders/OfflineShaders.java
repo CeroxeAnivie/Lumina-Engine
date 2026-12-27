@@ -166,7 +166,7 @@ public final class OfflineShaders {
         shader("visible_surface_hint", "comp");
         shader("optical_receiver", "fsh");
         shader("optical_receiver", "fsh", Map.of(), Set.of("CONTINUOUS_SHEET"));
-        shader("optical_receiver", "fsh", Map.of(), Set.of("CONTINUOUS_SHEET", "CUTOUT_WITNESSES"));
+        shader("optical_receiver", "fsh", Map.of(), Set.of("CONTINUOUS_SHEET", "RECEIVER_IDENTITY"));
         for (var stage : List.of("vsh", "fsh")) {
             for (var flags : List.of(Set.of("RECEIVER_OWNER"), Set.of("RECEIVER_OWNER", "DRY_RELIEF"))) {
                 shader("terrain_diffuse_receiver", stage, Map.of(), flags);

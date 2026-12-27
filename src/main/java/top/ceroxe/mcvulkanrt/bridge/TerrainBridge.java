@@ -1,5 +1,7 @@
 package top.ceroxe.mcvulkanrt.bridge;
 
+import top.ceroxe.mcvulkanrt.diagnostics.StageTiming;
+
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.Minecraft;
@@ -121,6 +123,7 @@ public final class TerrainBridge {
     public static TerrainFrame snapshot() { return frame; }
     public static CameraFrame cameraFrame() { return camera; }
     public static void camera(CameraRenderState state) {
+        StageTiming.camera(projectionSequence);
         try {
             var target = Minecraft.getInstance().gameRenderer.mainRenderTarget();
             if (finalProjection == null) { camera = null; return; }
@@ -139,16 +142,19 @@ public final class TerrainBridge {
         if(visibility!=1f)selected.add(cpuMesh.section(origin.getX(),origin.getY(),origin.getZ(),visibility));
     }
     public static void endSelection() {
-        frame = OffscreenTerrain.residentFrame(++frameSequence,complete,selected);
-        TerrainDiffuseReceiver.latchDetail();
+        try(var span=StageTiming.render("selection.residentFrame")){
+            frame = OffscreenTerrain.residentFrame(++frameSequence,complete,selected);
+            if(span!=null)span.units(frame.sections().size());
+        }
+        try(var span=StageTiming.render("selection.latchDetail")){TerrainDiffuseReceiver.latchDetail();}
         if(!resourceReloading&&frame.complete()&&camera!=null&&sink!=null&&Minecraft.getInstance().level==world&&world!=null) {
-            try{sink.prepare(frame,camera);}
+            try(var span=StageTiming.render("selection.prepareInclusive")){sink.prepare(frame,camera);}
             catch(RuntimeException|LinkageError failure){stopFailedSink("early-preparation",failure);}
         }
     }
     public static void afterOpaque() {
-        CutoutLayers.end();
-        try{presentOpaque();}finally{CutoutLayers.recover();}
+        try(var span=StageTiming.gl("cutout.end")){CutoutLayers.end();}
+        try{presentOpaque();}finally{try(var span=StageTiming.gl("cutout.recoverFinal")){CutoutLayers.recover();}}
     }
     private static void presentOpaque(){
         opaqueReached=true;
@@ -172,14 +178,14 @@ public final class TerrainBridge {
             WorldFrameCapture.scene("01-opaque-raster");
             TerrainDiffuseReceiver.captureDiagnostics("01-opaque-raster");
             worldPresented=sink.render(frame, camera);
-            CutoutLayers.recover();
+            try(var span=StageTiming.gl("cutout.recover")){CutoutLayers.recover();}
             WorldFrameCapture.scene("02-rt-light");
         }
         catch (RuntimeException | LinkageError failure) {
             stopFailedSink("presentation",failure);
             return;
         }
-        WorldAtmosphere.lightOpaqueTerrain(finalProjection);
+        try(var span=StageTiming.gl("atmosphere.lightOpaqueTerrain")){WorldAtmosphere.lightOpaqueTerrain(finalProjection);}
         WorldFrameCapture.scene("03-diffuse-fill");
     }
     /** Account for the final world even if the opaque pass never called the RT hook. */

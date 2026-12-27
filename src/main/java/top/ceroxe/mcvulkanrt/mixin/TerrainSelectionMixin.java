@@ -1,5 +1,7 @@
 package top.ceroxe.mcvulkanrt.mixin;
 
+import top.ceroxe.mcvulkanrt.diagnostics.StageTiming;
+
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.Minecraft;
@@ -89,11 +91,15 @@ abstract class TerrainSelectionMixin {
     private void camera(GraphicsResourceAllocator allocator, DeltaTracker delta, boolean outline, CameraRenderState camera,
             Matrix4fc view, GpuBufferSlice fog, Vector4f color, boolean sky, CallbackInfo ci) {
         mcvulkanrt$preparedChunks = null;
-        TerrainBridge.beginWorld(); TerrainBridge.camera(camera); TerrainBridge.lighting(levelRenderState);
-        top.ceroxe.mcvulkanrt.bridge.WorldAtmosphere.begin(sky);
-        top.ceroxe.mcvulkanrt.bridge.FeatureGeometry.begin(camera);
-        top.ceroxe.mcvulkanrt.bridge.ShadowEntityGeometry.capture(camera,delta,levelRenderState.blockEntityRenderStates);
-        top.ceroxe.mcvulkanrt.bridge.LiquidMedia.begin(camera);
+        try(var timing=StageTiming.render("world.cameraAndLighting")){
+            TerrainBridge.beginWorld(); TerrainBridge.camera(camera); TerrainBridge.lighting(levelRenderState);
+        }
+        try(var timing=StageTiming.render("world.beginAtmosphere")){top.ceroxe.mcvulkanrt.bridge.WorldAtmosphere.begin(sky);}
+        try(var timing=StageTiming.render("world.captureEntities")){
+            top.ceroxe.mcvulkanrt.bridge.FeatureGeometry.begin(camera);
+            top.ceroxe.mcvulkanrt.bridge.ShadowEntityGeometry.capture(camera,delta,levelRenderState.blockEntityRenderStates);
+        }
+        try(var timing=StageTiming.render("world.beginLiquid")){top.ceroxe.mcvulkanrt.bridge.LiquidMedia.begin(camera);}
         // A saturated terrain fragment has the clear fog color. Keep silhouettes in front
         // of a visible sky, and keep the terrain depth needed by the submerged composite.
         boolean fogBackdrop = !sky || camera.fogType == FogType.POWDER_SNOW || camera.fogType == FogType.LAVA
@@ -121,7 +127,7 @@ abstract class TerrainSelectionMixin {
             Operation<FeatureRenderDispatcher.PreparedFrame> prepare) {
         var upload = (WorldFeatureUpload) features;
         upload.mcvulkanrt$beforeUpload(nodes, mcvulkanrt$onWorldVerticesReady);
-        try {
+        try(var timing=StageTiming.render("world.prepareFeaturesInclusive")) {
             return prepare.call(features, nodes);
         } finally {
             upload.mcvulkanrt$beforeUpload(null, null);
@@ -129,7 +135,9 @@ abstract class TerrainSelectionMixin {
     }
 
     @Unique private void mcvulkanrt$prepareChunksBeforeFrameGraph() {
-        mcvulkanrt$preparedChunks = prepareChunkRenders(levelRenderState.cameraRenderState.viewRotationMatrix);
+        try(var timing=StageTiming.render("world.prepareChunksInclusive")){
+            mcvulkanrt$preparedChunks = prepareChunkRenders(levelRenderState.cameraRenderState.viewRotationMatrix);
+        }
     }
 
     @Redirect(method = "render", at = @At(value = "INVOKE", target =
@@ -137,12 +145,16 @@ abstract class TerrainSelectionMixin {
     private ChunkSectionsToRender takePreparedChunks(LevelRenderer renderer, Matrix4fc view) {
         var chunks = mcvulkanrt$preparedChunks;
         mcvulkanrt$preparedChunks = null;
-        return chunks != null ? chunks : renderer.prepareChunkRenders(view);
+        if(chunks!=null)return chunks;
+        try(var timing=StageTiming.render("world.prepareChunksFallback")){return renderer.prepareChunkRenders(view);}
     }
 
     @Inject(method="render",at=@At("RETURN"))
     private void endWorld(CallbackInfo ci){
-        try{LiquidMedia.composite(); top.ceroxe.mcvulkanrt.bridge.WorldAtmosphere.finish();}finally{top.ceroxe.mcvulkanrt.bridge.WorldFrameCapture.end();LiquidMedia.endFrame();OpticalFallbackDraw.end();}
+        try{
+            try(var timing=StageTiming.render("world.liquidInclusive")){LiquidMedia.composite();}
+            try(var timing=StageTiming.render("world.finishInclusive")){top.ceroxe.mcvulkanrt.bridge.WorldAtmosphere.finish();}
+        }finally{top.ceroxe.mcvulkanrt.bridge.WorldFrameCapture.end();LiquidMedia.endFrame();OpticalFallbackDraw.end();}
         mcvulkanrt$fogOcclusion = null;
         mcvulkanrt$faceCullingEye = null;
         top.ceroxe.mcvulkanrt.bridge.FeatureGeometry.end();
@@ -361,8 +373,10 @@ abstract class TerrainSelectionMixin {
             "Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender;renderGroup(Lnet/minecraft/client/renderer/chunk/ChunkSectionLayerGroup;Lcom/mojang/blaze3d/textures/GpuSampler;)V"))
     private void bindFallbackAtlas(ChunkSectionsToRender chunks, ChunkSectionLayerGroup group, GpuSampler sampler,
             Operation<Void> draw) {
-        if (OpticalFallbackDraw.hasModels()) OpticalFallbackDraw.bindAtlas(chunks.textureView(), sampler);
-        draw.call(chunks, group, sampler);
+        try(var timing=StageTiming.gl("world.opaqueGroupInclusive")){
+            if (OpticalFallbackDraw.hasModels()) OpticalFallbackDraw.bindAtlas(chunks.textureView(), sampler);
+            draw.call(chunks, group, sampler);
+        }
     }
 
     @Inject(method = "lambda$addMainPass$0", at = @At(value = "INVOKE", shift = At.Shift.AFTER, target =
@@ -377,8 +391,10 @@ abstract class TerrainSelectionMixin {
             "Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender;renderGroup(Lnet/minecraft/client/renderer/chunk/ChunkSectionLayerGroup;Lcom/mojang/blaze3d/textures/GpuSampler;)V"))
     private void fallbackTranslucentModels(ChunkSectionsToRender chunks, ChunkSectionLayerGroup group, GpuSampler sampler,
             Operation<Void> draw) {
-        draw.call(chunks, group, sampler);
-        if (mcvulkanrt$missingOpticalPlane()) OpticalFallbackDraw.drawTranslucent();
+        try(var timing=StageTiming.gl("world.translucentGroupInclusive")){
+            draw.call(chunks, group, sampler);
+            if (mcvulkanrt$missingOpticalPlane()) OpticalFallbackDraw.drawTranslucent();
+        }
     }
 
     @Unique private static boolean mcvulkanrt$missingOpticalPlane() {

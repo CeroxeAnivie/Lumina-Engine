@@ -1,5 +1,7 @@
 package top.ceroxe.mcvulkanrt.bridge;
 
+import top.ceroxe.mcvulkanrt.diagnostics.StageTiming;
+
 import java.nio.ByteOrder;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -108,7 +110,11 @@ public final class LightingFrameCopy implements AutoCloseable {
                     "sequence",frame.sequence(),"generation",frame.generation(),"readyFence",Long.toUnsignedString(frame.fenceHandle()),
                     "readyValue",frame.readyValue(),"completionValue",frame.completionValue(),"extent",frame.width()+"x"+frame.height(),
                     "planes",frame.planes(),"cachedImport",imports.containsKey(key));
-            var imported=imports.get(key);
+            Imported imported;
+            try(var span=StageTiming.render("delivery.importLookup")){
+                imported=imports.get(key);
+                if(span!=null)span.detail((imported==null?"miss":"hit")+" generation="+frame.generation()+" ready="+frame.readyValue()+" completion="+frame.completionValue());
+            }
             if(imported==null) {
                 validateLayout(frame);
                 // RtrSignalFrameRing reuses a slot fence across layout generations,
@@ -131,43 +137,43 @@ public final class LightingFrameCopy implements AutoCloseable {
                 throw new IllegalArgumentException("Missing receiver identity target");
             var completion=new Completion(imported,lease,frame.completionValue());
             try(var diagnostic=new Timing("delivery.GL_READY_ENQUEUE")) {imported.waitReady(frame.readyValue());}
-            lease.markImported();
+            try(var span=StageTiming.render("delivery.markImported")){lease.markImported();}
             pending=completion;
             try {
-                glCopyImageSubData(imported.gain,GL_TEXTURE_2D,0,0,0,0,gain,GL_TEXTURE_2D,0,0,0,0,frame.width(),frame.height(),1);
+                copyPlane("copy.directGain",imported.gain,gain,frame);
                 if(specular!=0){
                     if(imported.specular==0)throw new IllegalArgumentException("Missing directional specular plane");
-                    glCopyImageSubData(imported.specular,GL_TEXTURE_2D,0,0,0,0,specular,GL_TEXTURE_2D,0,0,0,0,frame.width(),frame.height(),1);
+                    copyPlane("copy.directionalSpecular",imported.specular,specular,frame);
                 }
                 if(penumbra!=0){
                     if(imported.penumbra==0)throw new IllegalArgumentException("Missing sun shadow penumbra plane");
-                    glCopyImageSubData(imported.penumbra,GL_TEXTURE_2D,0,0,0,0,penumbra,GL_TEXTURE_2D,0,0,0,0,frame.width(),frame.height(),1);
+                    copyPlane("copy.penumbraOrContours",imported.penumbra,penumbra,frame);
                 }
                 if(dielectric!=0){
                     if(imported.dielectric==0)throw new IllegalArgumentException("Missing dielectric radiance plane");
-                    glCopyImageSubData(imported.dielectric,GL_TEXTURE_2D,0,0,0,0,dielectric,GL_TEXTURE_2D,0,0,0,0,frame.width(),frame.height(),1);
+                    copyPlane("copy.dielectric",imported.dielectric,dielectric,frame);
                 }
                 if(refinement!=0){
                     if(imported.refinement==0)throw new IllegalArgumentException("Missing dielectric refinement plane");
-                    glCopyImageSubData(imported.refinement,GL_TEXTURE_2D,0,0,0,0,refinement,GL_TEXTURE_2D,0,0,0,0,frame.width(),frame.height(),1);
+                    copyPlane("copy.dielectricRefinement",imported.refinement,refinement,frame);
                 }
                 if(directRefinement!=0){
                     if(imported.directRefinement==0)throw new IllegalArgumentException("Missing direct gain refinement plane");
-                    glCopyImageSubData(imported.directRefinement,GL_TEXTURE_2D,0,0,0,0,directRefinement,GL_TEXTURE_2D,0,0,0,0,frame.width(),frame.height(),1);
+                    copyPlane("copy.directRefinement",imported.directRefinement,directRefinement,frame);
                 }
                 if(indirect!=0){
                     if(imported.indirect==0||imported.normalDistance==0||normalDistance==0)
                         throw new IllegalArgumentException("Indirect lighting requires its receiver distance plane");
-                    glCopyImageSubData(imported.indirect,GL_TEXTURE_2D,0,0,0,0,indirect,GL_TEXTURE_2D,0,0,0,0,frame.width(),frame.height(),1);
+                    copyPlane("copy.indirect",imported.indirect,indirect,frame);
                 }
                 if(normalDistance!=0){
                     if(imported.normalDistance==0)throw new IllegalArgumentException("Missing receiver distance plane");
-                    glCopyImageSubData(imported.normalDistance,GL_TEXTURE_2D,0,0,0,0,normalDistance,GL_TEXTURE_2D,0,0,0,0,frame.width(),frame.height(),1);
+                    copyPlane("copy.normalDistance",imported.normalDistance,normalDistance,frame);
                 }
                 if(identity!=0){
-                    glCopyImageSubData(imported.identity,GL_TEXTURE_2D,0,0,0,0,identity,GL_TEXTURE_2D,0,0,0,0,frame.width(),frame.height(),1);
+                    copyPlane("copy.identity",imported.identity,identity,frame);
                 }
-                check("Lighting plane copy");
+                try(var span=StageTiming.render("delivery.checkCopies")){check("Lighting plane copy");}
                 if(LightingContractTrace.ENABLED)LightingContractTrace.record("copy-planes",frame,true,"queued");
                 if (OpticalDiagnostics.ENABLED) OpticalDiagnostics.indirectChain("shared-frame-copy-complete",
                         "sequence",frame.sequence(),"generation",frame.generation(),
@@ -192,6 +198,12 @@ public final class LightingFrameCopy implements AutoCloseable {
             throw failure;
         }
     }
+    private static void copyPlane(String name,int source,int destination,LightingFrameLease.Frame frame){
+        try(var span=StageTiming.gl(name,StageTiming.camera(),frame.sequence())){
+            if(span!=null)span.units((long)frame.width()*frame.height());
+            glCopyImageSubData(source,GL_TEXTURE_2D,0,0,0,0,destination,GL_TEXTURE_2D,0,0,0,0,frame.width(),frame.height(),1);
+        }
+    }
     void drainCompletions(){
         owner();
         var completion=pending;
@@ -205,17 +217,18 @@ public final class LightingFrameCopy implements AutoCloseable {
         if(!completion.flushed)try(var diagnostic=new Timing("delivery.GL_FLUSH")){
             glFlush();check("Lighting completion flush");completion.flushed=true;
         }
-        if(!completion.acknowledged){
+        if(!completion.acknowledged)try(var span=StageTiming.render("delivery.acknowledge")){
             completion.lease.completionSignalEnqueued();
             completion.acknowledged=true;
             completion.imported.lastCompletion=completion.value;
         }
-        completion.lease.close();pending=null;
+        try(var span=StageTiming.render("delivery.releaseLease")){completion.lease.close();pending=null;}
     }
     private static final class Timing implements AutoCloseable {
         private final String name; private final long started=ComponentTiming.start();
-        Timing(String name){this.name=name;}
-        public void close(){ComponentTiming.end(name,started);}
+        private final StageTiming.Span span;
+        Timing(String name){this.name=name;span=StageTiming.gl(name);}
+        public void close(){if(span!=null)span.close();ComponentTiming.end(name,started);}
     }
     private static void check(String action) {
         int error=glGetError();if(error!=GL_NO_ERROR) throw new IllegalStateException(action+": GL error 0x"+Integer.toHexString(error));

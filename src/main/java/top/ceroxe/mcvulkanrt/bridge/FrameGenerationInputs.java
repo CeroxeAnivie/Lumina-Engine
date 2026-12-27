@@ -58,7 +58,7 @@ public final class FrameGenerationInputs {
         }
         try {
             boolean resized = width != target.width || height != target.height;
-            ensureTextures(target);
+            try(var timing=top.ceroxe.mcvulkanrt.diagnostics.StageTiming.render("fg.ensureTextures")){ensureTextures(target);}
             Vec3 position = camera.pos;
             boolean reset = resized || previousWorld != client.level || previousPosition == null
                     || position.distanceToSqr(previousPosition) > 64;
@@ -70,7 +70,7 @@ public final class FrameGenerationInputs {
                 Vec3 delta = position.subtract(previousPosition);
                 reprojection.set(previousProjectionView).translate((float) delta.x, (float) delta.y, (float) delta.z).mul(inverse);
             }
-            dispatch(source.glId());
+            try(var timing=top.ceroxe.mcvulkanrt.diagnostics.StageTiming.gl("fg.motionAndDepth")){dispatch(source.glId());}
             projection.get(frameConstants, 0);
             projection.invert(inverse).get(frameConstants, 16);
             reprojection.get(frameConstants, 32);
@@ -97,7 +97,7 @@ public final class FrameGenerationInputs {
 
     public static void captureHudless(RenderTarget target) {
         if (!worldCaptured || !(target.getColorTexture() instanceof GlTexture color)) return;
-        try {
+        try(var timing=top.ceroxe.mcvulkanrt.diagnostics.StageTiming.gl("fg.hudlessCopy")) {
             glCopyImageSubData(color.glId(), GL_TEXTURE_2D, 0, 0, 0, 0,
                     hudless, GL_TEXTURE_2D, 0, 0, 0, 0, width, height, 1);
             hudCaptured = true;

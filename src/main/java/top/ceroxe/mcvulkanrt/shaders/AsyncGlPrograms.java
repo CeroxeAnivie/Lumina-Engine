@@ -11,6 +11,7 @@ import org.lwjgl.opengl.GL;
 import static org.lwjgl.opengl.GL20C.*;
 import static org.lwjgl.glfw.GLFW.*;
 import top.ceroxe.mcvulkanrt.MCVulkanRTClient;
+import top.ceroxe.mcvulkanrt.diagnostics.StageTiming;
 
 /** The driver owns compilation. The render thread only borrows completed
  * programs from the same GL share group, including across atlas reloads. */
@@ -36,7 +37,7 @@ public final class AsyncGlPrograms {
         // pixel format and context hints selected by Minecraft's GL backend.
         glfwWindowHint(GLFW_VISIBLE,GLFW_FALSE);
         long window;
-        try{window=glfwCreateWindow(1,1,"MCVulkanRT GL worker",0,share);}
+        try(var span=StageTiming.render("startup.createSharedContext")){window=glfwCreateWindow(1,1,"MCVulkanRT GL worker",0,share);}
         finally{glfwWindowHint(GLFW_VISIBLE,GLFW_TRUE);}
         if(window==0)throw new IllegalStateException("Cannot create shared GL context");
         var service=new AsyncGlPrograms(window);
@@ -76,11 +77,13 @@ public final class AsyncGlPrograms {
     }
     private void work(long window){
         try{
+            try(var span=StageTiming.cpu("startup.bindWorkerContext",0,0)){
             glfwMakeContextCurrent(window);
             if(glfwGetCurrentContext()!=window)throw new IllegalStateException("Cannot bind shared GL context");
             GL.createCapabilities();
+            }
             MCVulkanRTClient.LOG.info("GL_ASYNC_START: {}",glGetString(GL_VERSION));
-            cache=new GlProgramCache();
+            try(var span=StageTiming.cpu("startup.openCache",0,0)){cache=new GlProgramCache();}
             var dir=FabricLoader.getInstance().getModContainer("mcvulkanrt").orElseThrow().findPath(ROOT).orElseThrow();
             try(var paths=Files.walk(dir)){
                 var files=paths.filter(Files::isRegularFile).map(p->dir.relativize(p).toString().replace('\\','/'))
@@ -117,21 +120,49 @@ public final class AsyncGlPrograms {
                 default->file.startsWith("air/")?file.replace(".fsh.",".vsh."):
                         file.contains(".cutout_layers-")?"cutout_tiles.vsh.spv":"screenquad.vsh.spv";
             };
-        var entry=cache.entry(vertex==null?null:ROOT+vertex,ROOT+file);
-        int id=cache.load(entry);
+        java.nio.file.Path entry;
+        try(var span=StageTiming.cpu("program.readAndHash",0,0)){
+            if(span!=null)span.detail(file);
+            entry=cache.entry(vertex==null?null:ROOT+vertex,ROOT+file);
+        }
+        int id;
+        try(var span=StageTiming.cpu("program.restoreBinary",0,0)){
+            id=cache.load(entry);
+            if(span!=null){span.detail(file);span.units(id==0?0:1);}
+        }
         if(id!=0){glFlush();programs.put(file,id);return;}
-        if(vertex==null)id=PrecompiledDisplayShaders.compileCompute(file.substring(0,file.indexOf('.')),cache);
+        if(vertex==null)try(var span=StageTiming.cpu("program.compute",0,0)){
+            if(span!=null)span.detail(file);
+            id=PrecompiledDisplayShaders.compileCompute(file.substring(0,file.indexOf('.')),cache);
+        }
         else{
             var label=Identifier.fromNamespaceAndPath("mcvulkanrt","core/"+file.substring(0,file.indexOf('.')));
-            int v=PrecompiledDisplayShaders.loadStage(label,ShaderType.VERTEX,ROOT+vertex).getShaderId(),f=0;
+            int v,f=0;
+            try(var span=StageTiming.cpu("program.vertex",0,0)){
+                if(span!=null)span.detail(vertex);
+                v=PrecompiledDisplayShaders.loadStage(label,ShaderType.VERTEX,ROOT+vertex).getShaderId();
+            }
             try{
-                f=PrecompiledDisplayShaders.loadStage(label,ShaderType.FRAGMENT,ROOT+file).getShaderId();
+                try(var span=StageTiming.cpu("program.fragment",0,0)){
+                    if(span!=null)span.detail(file);
+                    f=PrecompiledDisplayShaders.loadStage(label,ShaderType.FRAGMENT,ROOT+file).getShaderId();
+                }
                 id=glCreateProgram();cache.prepare(id);glAttachShader(id,v);glAttachShader(id,f);
-                glLinkProgram(id);
-                if(glGetProgrami(id,GL_LINK_STATUS)==0){String error=glGetProgramInfoLog(id);glDeleteProgram(id);throw new IllegalStateException(file+": "+error);}
+                try(var span=StageTiming.cpu("program.link",0,0)){
+                    if(span!=null)span.detail(file);
+                    glLinkProgram(id);
+                }
+                try(var span=StageTiming.cpu("program.linkStatus",0,0)){
+                    if(span!=null)span.detail(file);
+                    if(glGetProgrami(id,GL_LINK_STATUS)==0){String error=glGetProgramInfoLog(id);glDeleteProgram(id);throw new IllegalStateException(file+": "+error);}
+                }
                 glDetachShader(id,v);glDetachShader(id,f);
             }finally{glDeleteShader(v);if(f!=0)glDeleteShader(f);}
         }
-        glFlush();programs.put(file,id);cache.store(entry,id);
+        glFlush();programs.put(file,id);
+        try(var span=StageTiming.cpu("program.storeBinary",0,0)){
+            if(span!=null)span.detail(file);
+            cache.store(entry,id);
+        }
     }
 }

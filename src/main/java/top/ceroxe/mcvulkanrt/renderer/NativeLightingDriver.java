@@ -9,6 +9,7 @@ import top.ceroxe.mcvulkanrt.RenderStatus;
 import top.ceroxe.mcvulkanrt.bridge.LightingFrameCopy;
 import top.ceroxe.mcvulkanrt.bridge.OpticalDiagnostics;
 import top.ceroxe.mcvulkanrt.diagnostics.ComponentTiming;
+import top.ceroxe.mcvulkanrt.diagnostics.StageTiming;
 import top.ceroxe.mcvulkanrt.lighting.BlockLightIndex;
 import top.ceroxe.rt.renderer.api.*;
 import top.ceroxe.rt.renderer.rtxpt.RtxptRenderers;
@@ -185,17 +186,17 @@ final class NativeLightingDriver implements AutoCloseable {
             var recording = new WarmupEvent();
             recording.begin();
             try{
-                await(predecessor.toCompletableFuture());
+                try(var span=StageTiming.cpu("startup.waitRetirement",0,0)){await(predecessor.toCompletableFuture());}
                 if(asyncClosing)return null;
                 startStartupSampling();
-                openRenderer(initialPlan);
+                try(var span=StageTiming.cpu("startup.openNative",0,0)){openRenderer(initialPlan);}
                 nativeSessionGeneration=RtxptRenderers.startupProgress().sessionGeneration();
                 if(asyncClosing)return null;
                 startupStage(StartupStage.PSO);
-                submitWarmupFrame(initialPlan, viewportWidth, viewportHeight);
+                try(var span=StageTiming.cpu("startup.nativeWarmup",0,1)){submitWarmupFrame(initialPlan, viewportWidth, viewportHeight);}
                 if(opticalDiagnosticAccess!=null)opticalNativeMonitor=opticalDiagnosticAccess.nativeDiagnosticMonitor();
                 if(slowFrames!=null)slowFrames.warmupComplete();
-                RtxptRenderers.prewarmDirectChannelMaximum(renderer);
+                try(var span=StageTiming.cpu("startup.prewarmDirect",0,0)){RtxptRenderers.prewarmDirectChannelMaximum(renderer);}
                 recording.completed = true;
                 startupStage(StartupStage.WORLD_READY);
                 top.ceroxe.mcvulkanrt.MCVulkanRTClient.LOG.info("RTXPT_STARTUP_WARMUP_COMPLETE: width={}, height={}, nativeFrameSubmitted=true, leaseReturned=true",
@@ -335,8 +336,13 @@ final class NativeLightingDriver implements AutoCloseable {
             int viewportWidth,int viewportHeight,int gridWidth,int gridHeight){
         // Run on the existing owner while MC rasterizes. The render thread only
         // polls the future after the real opaque pass; a late allocation is unused.
-        return CompletableFuture.supplyAsync(()->asyncClosing||lighting==null||sharedSurface==null?Optional.empty():
-                sharedSurface.acquireVisibleSurfaceShadowTarget(sequence,generation,viewportWidth,viewportHeight,gridWidth,gridHeight),owner);
+        long camera=StageTiming.camera();
+        return CompletableFuture.supplyAsync(()->{
+            try(var span=StageTiming.cpu("owner.acquireSurface",camera,sequence)){
+                return asyncClosing||lighting==null||sharedSurface==null?Optional.empty():
+                    sharedSurface.acquireVisibleSurfaceShadowTarget(sequence,generation,viewportWidth,viewportHeight,gridWidth,gridHeight);
+            }
+        },owner);
     }
     void abandonVisibleSurface(CompletableFuture<Optional<VisibleSurfaceShadowTarget>> reservation,boolean signaled){
         reservation.handleAsync((value,failure)->{
@@ -370,11 +376,14 @@ final class NativeLightingDriver implements AutoCloseable {
         var offer=SCHEDULED_OUTPUT&&startupComplete
                 ?new CompletableFuture<Packet>():null;
         if(timing!=null)timing.enqueued=System.nanoTime();
+        long cameraId=StageTiming.camera();
+        long ownerEnqueued=StageTiming.recording()?System.nanoTime():0;
         current=owner.submit(()->{
             boolean applying=true;
             boolean attached=false;
             VisibleSurfaceShadowTarget visibleSurface=null;
-            try {
+            try(var step=StageTiming.steps("owner.plan",cameraId,request.sequence())) {
+            step.enqueued(ownerEnqueued);
             if(timing!=null)timing.workerStart=System.nanoTime();
             if(asyncClosing)throw new CancellationException("Client shutdown started before the lighting frame");
             if(!startupComplete)startStartupSampling();
@@ -383,6 +392,8 @@ final class NativeLightingDriver implements AutoCloseable {
             else if(!requested.equals(plan)){lighting.nativeLightingPlan(requested);plan=requested;}
             if(!startupComplete)startupStage(StartupStage.UPLOAD);
             SceneTransaction combined=null;
+            step.next("owner.queuedTransactions");
+            step.units(transactions.size());
             // Terrain emits at most one transaction per submitted frame. Apply earlier
             // queued mutations first if preparation was cancelled before submission.
             for(int i=0;i<transactions.size();i++){
@@ -395,13 +406,17 @@ final class NativeLightingDriver implements AutoCloseable {
                     if(transaction.reset())sources.reset();
                 }
             }
+            step.next("owner.sparseSourcesAndScene");
+            step.units(blocks.size()+dynamic.size());
             var accepted=sources.apply(sparse,combined,revision,blocks,dynamic,receiverRange);
             if(accepted!=null)revision=accepted.revision();
             if(attributes!=null){
+                step.next("owner.publishAttributes");
                 lighting.publishLightingAttributes(attributes);
                 publishedGeneration=attributes.generation();
             }
             applying=false;
+            step.next("owner.finalizeRequest");
             long expectedGeneration=publishedGeneration;
             var actual=request.toBuilder().minimumSceneRevision(revision).build();
              if (OpticalDiagnostics.ENABLED) OpticalDiagnostics.indirectChain("submit-begin",
@@ -413,6 +428,7 @@ final class NativeLightingDriver implements AutoCloseable {
                     "consumerScheduling",offer==null?"renderer.trySubmit":"ORDERED lighting.trySubmitLighting");
             ComponentTiming.end("api.sceneAndAttributes",started);
             if(raster!=null){
+                step.next("wait.rasterPublication");
                 // Wait only for the render thread to enqueue its signal, never for
                 // GPU completion. An abandoned world draw cannot pin this owner.
                 long wait=ComponentTiming.start();
@@ -420,12 +436,15 @@ final class NativeLightingDriver implements AutoCloseable {
                         TimeUnit.NANOSECONDS).join();}
                 finally{ComponentTiming.end("api.rasterAdmission",wait);}
             }
+            step.next("owner.admissionSetup");
             long deadline=System.nanoTime()+timeout.toNanos();
             Renderer.FrameSubmissionResult submission;
             long admissionStarted=ComponentTiming.start();
             if(timing!=null)timing.submitStart=admissionStarted;
             if(!startupComplete)startupStage(StartupStage.SUBMIT);
             if(visibleSurface!=null)try{
+                step.next(owners==null||owners.length==0?"owner.publishSurface":"owner.publishRasterOwners");
+                step.units(owners==null?0:owners.length);
                 if(owners==null||owners.length==0)sharedSurface.publishVisibleSurfaceShadowTarget(visibleSurface);
                 else sharedSurface.publishRasterReceivers(visibleSurface,owners);
                 attached=true;
@@ -435,21 +454,27 @@ final class NativeLightingDriver implements AutoCloseable {
             int admissionAttempts=0;
             while(true){
                 admissionAttempts++;
+                step.next(offer==null?"owner.trySubmit":"owner.trySubmitOrderedInclusive");
+                step.units(admissionAttempts);
                 long submitBegin=slowFrames==null?0:slowFrames.beginSubmit();
                 var attempt=offer==null?renderer.trySubmit(actual):lighting.trySubmitLighting(actual,NativeLightingControl.ConsumerScheduling.ORDERED,lease->{
                     boolean transferred=false;
-                    try {
+                    try(var callback=StageTiming.steps("ordered.validateEvidence",cameraId,actual.sequence())) {
                         validateEvidence(lease.frame(),actual,requested,expectedGeneration);
                         var packet=new Packet(actual,lease);
+                        callback.next("wait.orderedHandoffLock");
                         synchronized(handoff){
+                            callback.next("ordered.transferLease");
                             if(asyncClosing)throw new CancellationException("Lighting renderer is closing");
                             lease.transferTo(consumer);transferred=true;published=packet;
                             if(timing!=null)timing.outputOffered=System.nanoTime();
+                            callback.next("ordered.completeOffer");
                             offer.complete(packet);
                         }
                     }catch(RuntimeException|Error failure){if(!transferred)rejectLease(lease,failure);throw failure;}
                 });
                 if(timing!=null)timing.submitEnd=System.nanoTime();
+                step.next("owner.admissionResult");
                 long submitEnd=submitBegin==0?0:System.nanoTime();
                 ComponentTiming.count("delivery.admissionAttempts",1);
                 if(slowFrames!=null&&attempt instanceof Renderer.FrameSubmitted value)
@@ -468,11 +493,14 @@ final class NativeLightingDriver implements AutoCloseable {
                     break;
                 }
                 if(asyncClosing)throw new CancellationException("Client shutdown stopped lighting frame admission");
+                step.next("wait.admissionRetry");
                 pause(deadline);
             }
             ComponentTiming.end("api.traceSubmit",admissionStarted);
             if(offer!=null){
+                step.next("wait.orderedOutput");
                 var result=offer.join();
+                step.next("owner.validateOrderedOutput");
                 // Ordered delivery bypasses acquireLightingFrame(), so collect the
                 // monitor after the committed lease is available on the owner thread.
                  if (OpticalDiagnostics.ENABLED)
@@ -486,10 +514,13 @@ final class NativeLightingDriver implements AutoCloseable {
             deadline=System.nanoTime()+timeout.toNanos();
             long completionStarted=ComponentTiming.start();
             int outputPolls=0;
+            step.next("wait.acquirePolling");
             while(true){
                 outputPolls++;
                 var packet=lighting.acquireLightingFrame();ComponentTiming.count("delivery.completionPolls",1);
                 if(packet.isPresent()){
+                    step.units(outputPolls);
+                    step.next("owner.validateAcquiredOutput");
                     var lease=packet.get();
                     boolean transferred=false;
                     try{
@@ -514,7 +545,9 @@ final class NativeLightingDriver implements AutoCloseable {
                         }
                         ComponentTiming.end("api.traceAcquire",completionStarted);
                         boolean discard;
+                        step.next("wait.acquireHandoffLock");
                         synchronized(handoff){
+                            step.next("owner.transferAcquiredLease");
                             discard=asyncClosing;
                             if(!discard){lease.transferTo(consumer);transferred=true;published=result;}
                         }

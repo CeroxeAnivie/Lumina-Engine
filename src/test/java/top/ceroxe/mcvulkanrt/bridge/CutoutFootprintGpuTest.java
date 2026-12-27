@@ -416,16 +416,33 @@ class CutoutFootprintGpuTest {
     }
 
     @Test void continuousCertificateRejectsOneHoleAndRecoversWithoutHistory(){
-        withReceiver(false,7,Set.of("CONTINUOUS_SHEET"),true,false,()->{
+        for(boolean identity:new boolean[]{false,true}){
+            var flags=identity?Set.of("CONTINUOUS_SHEET","RECEIVER_IDENTITY"):Set.of("CONTINUOUS_SHEET");
+            withReceiver(false,7,flags,true,false,()->checkCertificate(flags,identity));
+        }
+    }
+
+    private static void checkCertificate(Set<String> flags,boolean identity){
             int overlay=glGetInteger(GL_CURRENT_PROGRAM);
             int surface=texture("ReceiverMotionSampler",7,0,1023,-SHEET_TAG,DARK_UV2);
             int receiver=texture("DepthSampler",7,.02f,0,0,0);
             int distance=texture("ReceiverDistanceSampler",3,0,0,0,0);
             texture("NativeSampler",7,1,1,1,1);
             texture("ReceiverMaterialSampler",7,1,1,1,0);
-            texture("IndirectSampler",3,0,0,0,0);
-            texture("PenumbraSampler",3,0,0,0,0);
-            texture("InSampler",3,.25f,.25f,.25f,1);
+            int indirect=texture("IndirectSampler",3,0,0,0,1);
+            int contours=texture("PenumbraSampler",3,0,0,0,0);
+            int gain=texture("InSampler",3,.25f,.25f,.25f,1);
+            int ids=glCreateTextures(GL_TEXTURE_2D);
+            if(identity){
+                glTextureStorage2D(ids,1,GL_RGBA32UI,3,3);
+                glTextureParameteri(ids,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+                glTextureParameteri(ids,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+                glClearTexImage(ids,0,GL_RGBA_INTEGER,GL_UNSIGNED_INT,new int[]{7,3,2,1});
+                glBindTextureUnit(DisplayShaderLayout.samplerSlot("ReceiverIdentitySampler"),ids);
+                glBindTextureUnit(DisplayShaderLayout.samplerSlot("SpecularSampler"),receiver);
+                glTextureParameteri(gain,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+                glTextureParameteri(gain,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+            }
             for(int y=0;y<3;y++)for(int x=0;x<3;x++){
                 double nx=(x+.5)*2/3-1,ny=1-(y+.5)*2/3;
                 put(distance,x,y,0,0,1,(float)(.02*Math.sqrt(nx*nx+ny*ny+1)));
@@ -439,7 +456,7 @@ class CutoutFootprintGpuTest {
             // distance input before the producer draw.
             int planes=plane(null,3,3,0,0,0,0);
             int producer=glCreateProgram();
-            var defines=new ShaderDefines(Map.of(),Set.of("CONTINUOUS_SHEET"));
+            var defines=new ShaderDefines(Map.of(),flags);
             for(var stage:ShaderType.values()){
                 var id=Identifier.fromNamespaceAndPath("mcvulkanrt",stage==ShaderType.VERTEX?"core/screenquad":"core/optical_receiver");
                 try(var shader=PrecompiledDisplayShaders.loadOpenGl(id,stage,defines)){glAttachShader(producer,shader.getShaderId());}
@@ -454,9 +471,19 @@ class CutoutFootprintGpuTest {
             glUniform1i(glGetUniformLocation(producer,"ReceiverDistanceSampler"),DisplayShaderLayout.samplerSlot("ReceiverDistanceSampler"));
             glUniform1i(glGetUniformLocation(producer,"ReceiverMotionSampler"),DisplayShaderLayout.samplerSlot("ReceiverMotionSampler"));
             glUniform1i(glGetUniformLocation(producer,"DepthSampler"),DisplayShaderLayout.samplerSlot("DepthSampler"));
+            if(identity)for(String name:new String[]{"ReceiverIdentitySampler","InSampler","SpecularSampler","IndirectSampler","PenumbraSampler"})
+                glUniform1i(glGetUniformLocation(producer,name),DisplayShaderLayout.samplerSlot(name));
             assertEquals(GL_NO_ERROR,glGetError(),"optical producer bindings");
             try{
-                for(int visit=0;visit<5;visit++){
+                for(int visit=0;visit<(identity?10:5);visit++){
+                    if(identity){
+                        // Distinct triangles may share one static owner. Geometry
+                        // changes, partial support and measured edges may not.
+                        glTextureSubImage2D(ids,0,1,1,1,1,GL_RGBA_INTEGER,GL_UNSIGNED_INT,new int[]{7,visit==5?4:3,9,1});
+                        put(gain,1,1,.74f,.74f,.74f,visit==6?128f/255:1);
+                        put(indirect,1,1,0,0,0,visit==7?.5f:1);
+                        put(contours,1,1,visit==8?1.5f:0,0,0,0);
+                    }
                     // Static hold → hole → a nearer crossing sheet → same world sheet → final hold.
                     put(receiver,2,4,visit==1?0:visit==2?.04f:.02f,0,0,0);
                     put(surface,2,4,0,visit==2?-1023:1023,-SHEET_TAG,DARK_UV2);
@@ -477,15 +504,16 @@ class CutoutFootprintGpuTest {
                     // the separate plane target. Rebind the shared production
                     // slot only after the producer draw, before the overlay.
                     glBindTextureUnit(DisplayShaderLayout.samplerSlot("ReceiverPlaneSampler"),planes);
-                    assertEquals(visit==1||visit==2?.02f:-.02f,certificate[3],.00001,"quad proof at visit "+visit);
+                    boolean certified=visit!=1&&visit!=2&&(visit<5||visit==9);
+                    assertEquals(certified?-.02f:.02f,certificate[3],.00001,"quad proof at visit "+visit);
                     glUseProgram(overlay);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,target,0);
                     glViewport(0,0,7,7);
-                    if(visit==0||visit>=3)assertEquals(.25,directAt(2,4)[0],.001,"same native gain across a restored sheet");
+                    // At (2,4) both fractions are 4/7. A nearest lookup would return .74.
+                    if(visit==0||visit>=3)assertEquals(identity?.41:.25,directAt(2,4)[0],.002,"same native gain across a restored sheet");
                     else if(visit==2)assertEquals(1,directAt(2,4)[0],.001,"crossing foreground cannot borrow background gain");
                     assertEquals(GL_NO_ERROR,glGetError());
                 }
             }finally{glDeleteProgram(producer);}
-        });
     }
 
     @Test void coincidentDepthCannotOverrideTheAuthoredReceiverPlane(){

@@ -1,6 +1,7 @@
 package top.ceroxe.mcvulkanrt.renderer;
 
 import java.time.Duration;
+import top.ceroxe.mcvulkanrt.diagnostics.StageTiming;
 import java.util.*;
 import java.util.concurrent.Future;
 import top.ceroxe.mcvulkanrt.*;
@@ -109,7 +110,10 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
             int w=ShadowSampling.extent(camera.width,divisor,aligned),h=ShadowSampling.extent(camera.height,divisor,aligned);
             setSurfaceExtent(camera,w,h);
             if(w!=camera.width||h!=camera.height){
-                var result=driver.reserveVisibleSurface(sequence+1,surfaceGeneration,camera.width,camera.height,w,h);
+                java.util.concurrent.CompletableFuture<Optional<VisibleSurfaceShadowTarget>> result;
+                try(var span=StageTiming.cpu("raster.enqueueReservation",camera.sequence,sequence+1)){
+                    result=driver.reserveVisibleSurface(sequence+1,surfaceGeneration,camera.width,camera.height,w,h);
+                }
                 var handoff=new java.util.concurrent.CompletableFuture<VisibleSurfaceShadowTarget>();
                 surfaceReservation=new SurfaceReservation(terrain,camera,result,handoff);
                 result.whenComplete((slot,error)->{
@@ -179,17 +183,23 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
             return false;
         }
         long deadline=hasPresented?System.nanoTime()+Math.min(FRAME_TIMEOUT.toNanos(),MAX_PRESENTATION_WAIT_NANOS):0;
-        if(!readyForFrame(terrain,camera,deadline)){if(!hasPresented)driver.reportStartup();return false;}
+        try(var span=StageTiming.cpu("frame.validatePending",camera.sequence,pending==null?0:sequence)){
+            if(!readyForFrame(terrain,camera,deadline)){if(!hasPresented)driver.reportStartup();return false;}
+        }
         if (pending == null) prepareFrame(terrain, camera);
-        produceVisibleSurface(terrain,camera,shadowWidth,shadowHeight);
+        try(var span=StageTiming.cpu("raster.handoffInclusive",camera.sequence,sequence)){
+            if(span!=null)span.detail(surfaceReservation==null?"none":surfaceReservation.result().isDone()?"resolved":"late");
+            produceVisibleSurface(terrain,camera,shadowWidth,shadowHeight);
+        }
         if (pending == null) return false;
         var completion=pending.future();
         var timing=pending.timing();
         long waitStart=top.ceroxe.mcvulkanrt.diagnostics.ComponentTiming.start();
         if(timing!=null)timing.waitStart=waitStart;
         boolean ready;
-        try {
+        try(var span=StageTiming.cpu("wait.lightingOutput",camera.sequence,sequence)) {
             ready=awaitPresentation(driver.outputReady(completion),deadline,"current lighting packet");
+            if(span!=null)span.detail(ready?"ready":"pending");
         } catch (IllegalStateException timeout) {
             if (timeout.getMessage()!=null && timeout.getMessage().startsWith("RTXPT presentation timed out:")) {
                 // A shadow-grid change can compile a new native PSO on the
@@ -232,7 +242,9 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
             // Retire an abandoned render before submitting another, without
             // ever importing its lighting against a different camera/depth pair.
             abandonSurfaceReservation();
-            if(!awaitPresentation(pending.future(),deadline,"previous lighting packet"))return false;
+            try(var span=StageTiming.cpu("wait.previousPacket",camera.sequence,sequence)){
+                if(!awaitPresentation(pending.future(),deadline,"previous lighting packet"))return false;
+            }
             var stale=pending;pending=null;
             driver.discardCompleted(stale.future());
         }
@@ -282,17 +294,22 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
         if(terrain.sections().isEmpty()&&terrain.optics().resident().isEmpty()&&scene.size()==0
                 &&scene.parkedCount()==0&&!optics.hasLeaves()){RenderStatus.waiting("等待地形网格");return;}
         worldResourcesUsed = true;
+        try(var step=StageTiming.steps("prepare.atlasEnsure",camera.sequence,0)){
         atlas.ensureAtlases(net.minecraft.client.Minecraft.getInstance());
+        step.next("prepare.gridPolicy");
         boolean diffuseRequested=opticalDiffuseRequested(terrain);
         int divisor=RenderSettings.SHADOW_SCALE.value();
         boolean pixelAligned=divisor>1 && ShadowSampling.pixelAlignedTransmission(terrain.optics(),diffuseRequested);
         int width=ShadowSampling.extent(camera.width,divisor,pixelAligned);
         int height=ShadowSampling.extent(camera.height,divisor,pixelAligned);
+        step.next("prepare.casters");
         if(!features.poll(FeatureGeometry.snapshot(),camera,atlas,terrain))
             top.ceroxe.mcvulkanrt.diagnostics.ComponentTiming.count("entity.incompleteCapture",1);
+        step.next("prepare.atlasPoll");
         if(!atlas.poll(terrain,features.atlasParts())){RenderStatus.waiting("等待镂空纹理");return;}
         if(MinecraftLighting.hostResponse()==null){RenderStatus.waiting("等待原生光照表");return;}
         long started=System.nanoTime();
+        step.next("prepare.transaction");
         shadowWidth=width;shadowHeight=height;
         var transaction=SceneTransaction.builder(revision+1);
         boolean reset=atlasRevision!=atlas.generation();
@@ -300,27 +317,42 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
             transaction.upsert(MaterialAsset.builder(1).doubleSided(false).roughness(SurfaceRoughness.UNSPECIFIED).build());
             transaction.upsert(MaterialAsset.builder(TerrainSurfaceFlags.EMISSIVE_MATERIAL).baseColorRgba8(0xff000000)
                 .emissive(new Rgb(1,1,1)).doubleSided(false).build());}
+        step.next("prepare.atlasPublish");
         boolean changed=reset|atlas.publish(transaction);
+        step.next("prepare.terrainSync");
         var wind=TerrainDiffuseReceiver.nativeWindFrame();
-        changed|=scene.synchronize(terrain,atlas,transaction,wind);changed|=features.synchronize(transaction);
+        changed|=scene.synchronize(terrain,atlas,transaction,wind);
+        step.next("prepare.featureSync");
+        changed|=features.synchronize(transaction);
+        step.next("prepare.opticalSync");
         changed|=optics.synchronize(terrain.optics(),transaction,reset);
-        if(changed){var mutation=transaction.build();driver.apply(mutation);revision=mutation.revision();}
+        if(changed){step.next("prepare.buildMutation");var mutation=transaction.build();
+            step.next("prepare.enqueueMutation");driver.apply(mutation);revision=mutation.revision();}
+        step.next("prepare.atlasAccept");
         atlas.accepted();atlasRevision=atlas.generation();
+        step.next("prepare.blockLights");
         var blocks=blockLights();var range=features.lightRange(scene.lightRange());
+        step.next("prepare.dynamicLights");
         var dynamic=ClientDynamicLights.capture(range).finish(range);
+        step.next("prepare.environment");
         var environment=TerrainBridge.environment();
         var moon=TerrainBridge.moonlight();
         var fog=TerrainBridge.fog();
         boolean cameraWater=TerrainBridge.requiresCameraWaterMedium();
         float rain=TerrainBridge.rainAmount();
+        step.next("prepare.cameraMedia");
         var cameraMedia=optics.containingInstances(camera.x(),camera.y(),camera.z());
         if (OpticalDiagnostics.ENABLED) OpticalDiagnostics.opticalScene(terrain.optics(), camera);
+        step.next("prepare.lightingPlan");
         var requested=directPlan(width,height,camera.width,camera.height,environment,moon,rain,
                 // Keep the water raster while the native scene lacks the camera's underwater starting medium.
                 !cameraMedia.isEmpty() || (!cameraWater && hasOpticalCandidate(terrain.optics(),camera)),
                 diffuseRequested,
                 ShadowPresenter.LIGHTING_ENCODING);
+        step.next("prepare.triangleEmitters");
         var triangleEmitters=lightsDisabled?List.<OpticalTriangleEmitter>of():scene.opticalTriangleEmitters(atlas);
+        step.units(triangleEmitters.size());
+        step.next("prepare.projection");
         OpticalDiagnostics.waterPhotonPath(terrain.optics(),camera,cameraMedia,triangleEmitters);
         // The light grid is independent; exact pixel refinement uses the real raster viewport.
         var projection=ExactProjectionState.builder(camera.width,camera.height)
@@ -329,15 +361,20 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
             .depthConvention(ExactProjectionState.DepthConvention.ZERO_TO_ONE)
             .cameraToWorld(camera.cameraToWorld()).clipFromView(camera.projection()).build();
         var clock=FrameClock.system();if(previousClock!=null)clock=clock.fromPrevious(previousClock);
+        step.next("prepare.request");
         var request=RenderFrameRequest.builder(++sequence,width,height,CameraState.exactProjection(projection))
             .minimumSceneRevision(revision).environment(environment).fog(fog)
             .cameraMediumInstanceIds(cameraMedia)
             .opticalTriangleEmitters(triangleEmitters)
             .primitiveBatch(features.primitives()).clock(clock).build();
+        step.next("prepare.attributes");
         var currentResponse=MinecraftLighting.hostResponse();
         var publication=attributes(currentResponse);
+        step.next("prepare.blockSources");
         var blockSources=sources.blocks(blocks);
+        step.next("prepare.dynamicSources");
         var dynamicSources=sources.dynamic(dynamic);
+        step.next("prepare.validityAndDiagnostics");
         var inputs=new LightingValidity(RenderSettings.revision(),OffscreenTerrain.sourceRevision(),atlasRevision,
                 atlas.contentRevision(),lightRevision,environment,moon,rain,fog,cameraWater,currentResponse,dynamicSources,features.selection());
         if (OpticalDiagnostics.ENABLED) {
@@ -378,13 +415,20 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
                     "hostResponseValues",hostInput,"publication",publication,"frameClock",clock);
         }
         var timing=LightingFrameTiming.start(sequence,prepareStart);
+        step.next("prepare.ownerTable");
         long[] owners=capturesVisibleSurface()?RasterOwnerTable.snapshot(camera,scene::rasterOwner):null;
+        step.units(owners==null?0:owners.length);
         if(owners==null||Arrays.stream(owners).noneMatch(id->id!=0))abandonSurfaceReservation();
         var visible=surfaceReservation;
-        var future=driver.prepareWithRaster(request,requested,publication,blockSources,dynamicSources,range,FRAME_TIMEOUT,timing,
-                visible==null?null:visible.ready(),visible==null?null:owners);
-        previousClock=clock;pending=new Pending(terrain,camera,future,started,inputs,timing,wind);
-        presenter.prepareFrame(width,height);
+        step.close();
+        try(var span=StageTiming.cpu("prepare.enqueue",camera.sequence,sequence)){
+            if(span!=null){span.units((long)width*height);span.detail("grid="+width+"x"+height+" viewport="+camera.width+"x"+camera.height+" revision="+revision+" raster="+(visible!=null));}
+            var future=driver.prepareWithRaster(request,requested,publication,blockSources,dynamicSources,range,FRAME_TIMEOUT,timing,
+                    visible==null?null:visible.ready(),visible==null?null:owners);
+            previousClock=clock;pending=new Pending(terrain,camera,future,started,inputs,timing,wind);
+        }
+        try(var span=StageTiming.cpu("prepare.presenterTargets",camera.sequence,sequence)){presenter.prepareFrame(width,height);}
+        }
     }
     private static boolean hasOpticalCandidate(TerrainFrame.OpticalSections optics,CameraFrame camera){
         var sections=optics.resident();
@@ -501,8 +545,10 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
         try {
             presenter.frameCamera(camera);
             long deliveryStarted=top.ceroxe.mcvulkanrt.diagnostics.ComponentTiming.start();
-            returnLease();
-            var packet=driver.takeOutput(value.future());
+            try(var span=StageTiming.cpu("delivery.returnLease",camera.sequence,sequence)){returnLease();}
+            NativeLightingDriver.Packet packet;
+            try(var span=StageTiming.cpu("delivery.takeOutput",camera.sequence,sequence)){packet=driver.takeOutput(value.future());}
+            StageTiming.sequence(packet.request().sequence());
             returningLease=packet.lease();
             var timing=value.timing();
             long presentStarted=top.ceroxe.mcvulkanrt.diagnostics.ComponentTiming.start();
@@ -511,8 +557,11 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
             try{
                 if(!packet.request().camera().hasExactProjection())
                     throw new IllegalStateException("Terrain lighting requires an exact raster projection");
-                acceptNativePacket(packet.request());
-                presented=presenter.present(returningLease);
+                try(var span=StageTiming.render("delivery.acceptPacket")){acceptNativePacket(packet.request());}
+                try(var span=StageTiming.render("delivery.presentInclusive")){
+                    presented=presenter.present(returningLease);
+                    if(span!=null)span.detail(presented?"presented":"skipped");
+                }
             }catch(RuntimeException|Error failure){
                 try{returnLease();}catch(RuntimeException|Error cleanup){if(cleanup!=failure)failure.addSuppressed(cleanup);}
                 throw failure;
@@ -543,7 +592,7 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
         var timing=displayTiming;displayTiming=null;
         long start=top.ceroxe.mcvulkanrt.diagnostics.ComponentTiming.start();
         if(timing!=null)timing.displayWaitStart=start;
-        try{driver.commitDisplay(Math.min(FRAME_TIMEOUT.toNanos(),MAX_PRESENTATION_WAIT_NANOS));}
+        try(var span=StageTiming.render("wait.displayCommit")){driver.commitDisplay(Math.min(FRAME_TIMEOUT.toNanos(),MAX_PRESENTATION_WAIT_NANOS));}
         catch(RuntimeException|Error failure){if(timing!=null)timing.presented=false;throw failure;}
         finally{
             top.ceroxe.mcvulkanrt.diagnostics.ComponentTiming.end("shared.displayCommitWait",start);

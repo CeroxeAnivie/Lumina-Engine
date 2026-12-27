@@ -324,7 +324,7 @@ public final class CombinedStressBenchmark implements FabricClientGameTest {
     public static void afterFrame(Minecraft client) {
         if (!running || client.player == null || client.level == null) return;
         long now = System.nanoTime();
-        ComponentTiming.traceFrame(lastFrame == 0 ? 0 : now - lastFrame, client.player.getYRot(), client.player.getXRot());
+        ComponentTiming.traceFrame(lastFrame == 0 ? 0 : now - lastFrame, client.player.getYRot(), client.player.getXRot(),now);
         if (lastFrame != 0) {
             if (count >= CAPACITY) throw new AssertionError("Combined stress frame buffer full");
             long duration = now - lastFrame;

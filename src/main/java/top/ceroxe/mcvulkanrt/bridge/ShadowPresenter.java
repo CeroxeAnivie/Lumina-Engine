@@ -27,6 +27,7 @@ import top.ceroxe.rt.renderer.api.NativeLightingPlan;
 import static top.ceroxe.rt.renderer.api.NativeLightingPlan.Signal.*;
 import top.ceroxe.mcvulkanrt.MCVulkanRTClient;
 import top.ceroxe.mcvulkanrt.shaders.AsyncGlPrograms;
+import top.ceroxe.mcvulkanrt.diagnostics.StageTiming;
 import top.ceroxe.mcvulkanrt.RenderSettings;
 
 /** GPU-first shadow-mask delivery and native-color composition, with scoped CPU fallback. */
@@ -205,11 +206,17 @@ public final class ShadowPresenter implements AutoCloseable {
         if(!matchesRaster(currentCamera))return false;
         if(frame.encoding()!=LIGHTING_ENCODING)
             throw new IllegalArgumentException("Lighting frame metadata differs from the composite pipeline");
-        int received=LightingFrameCopy.validateLayout(frame);
+        int received;
+        try(var span=StageTiming.render("delivery.validateLayout")){
+            received=LightingFrameCopy.validateLayout(frame);
+            if(span!=null)span.units(frame.planes().size());
+        }
         boolean copyIdentity=has(received,RECEIVER_IDENTITY);
         if(copyIdentity&&(!SUPPORTS_RECEIVER||frame.width()==currentCamera.width&&frame.height()==currentCamera.height))
             throw new IllegalArgumentException("Receiver identity requires a non-inline receiver grid");
-        if(!prepareTargets(frame.width(),frame.height(),received))return false;
+        try(var span=StageTiming.render("delivery.prepareTargets")){
+            if(!prepareTargets(frame.width(),frame.height(),received))return false;
+        }
         long started=top.ceroxe.mcvulkanrt.diagnostics.ComponentTiming.start();
         boolean hasSpecular=has(received,DIRECTIONAL_SPECULAR);
         boolean hasPenumbra=has(received,SUN_SHADOW_PENUMBRA)||has(received,DIRECT_SHADOW_CONTOURS);
@@ -228,12 +235,15 @@ public final class ShadowPresenter implements AutoCloseable {
                 "hasIndirect",hasIndirect,"hasReceiverDistance",hasReceiverDistance,
                 "copyIndirect",copyIndirect,"presentCameraSequence",currentCamera==null?"null":currentCamera.sequence,
                 "presentExtent",frame.width()+"x"+frame.height());
-        enableGpu();
+        try(var span=StageTiming.render("delivery.enableGpu")){enableGpu();}
+        try(var span=StageTiming.gl("delivery.copyInclusive")){
+        if(span!=null)span.detail("revision="+frame.sceneRevision()+" attributes="+frame.attributeGeneration()+" generation="+frame.generation()+" mask="+received);
         gpu.copy(lease,((GlTexture)mask).glId(),hasSpecular?((GlTexture)specular).glId():0,
                 hasPenumbra?((GlTexture)penumbra).glId():0,hasDielectric?((GlTexture)dielectricView.texture()).glId():0,
                 copyRefinement?((GlTexture)dielectricRefinementView.texture()).glId():0,
                 copyIndirect?((GlTexture)indirect).glId():0,copyReceiver?((GlTexture)receiverDistance).glId():0,
                 hasDirectRefinement?((GlTexture)directRefinement).glId():0);
+        }
         evidenceSequence=frame.sequence();evidenceGeneration=frame.generation();evidenceRevision=frame.sceneRevision();
         evidenceAttributes=frame.attributeGeneration();
         identityValid=copyIdentity;
@@ -252,7 +262,10 @@ public final class ShadowPresenter implements AutoCloseable {
         var probe=LiquidMedia.activeProbe(currentCamera);
         var observed=probe==null?null:Minecraft.getInstance().gameRenderer.mainRenderTarget().getColorTexture();
         if(probe!=null)probe.image("01-before-rt-lighting",observed);
-        presented=composite();
+        try(var span=StageTiming.gl("resolve.compositeInclusive")){
+            presented=composite();
+            if(span!=null)span.detail(presented?"drawn":"skipped");
+        }
         if(probe!=null)probe.image("02-after-rt-lighting",observed);
         if(presented&&hasDielectric)LiquidMedia.publishDielectricRadiance(currentCamera,dielectricView,
                 copyRefinement?dielectricRefinementView:null);
@@ -397,7 +410,7 @@ public final class ShadowPresenter implements AutoCloseable {
         boolean useSpecular=specularValid&&!omitSpecularForComparison;
         // Never draw a partial set of passes or touch the destination until
         // the exact shader permutations for this frame have been published.
-        if(AsyncGlPrograms.running()){
+        if(AsyncGlPrograms.running())try(var span=StageTiming.render("resolve.pipelineReadiness")){
             boolean ready=AsyncGlPrograms.request(select(target,useSpecular,receiverInput,0,inlineReceiver,false));
             if(CutoutLayers.pending(target.width,target.height))ready&=AsyncGlPrograms.request(select(target,useSpecular,receiverInput,0,inlineReceiver,true));
             if(traceReceivers)for(int i=1;i<=ReceiverTrace.STAGES.length;i++)ready&=AsyncGlPrograms.request(select(target,useSpecular,receiverInput,i,false,false));
@@ -410,6 +423,7 @@ public final class ShadowPresenter implements AutoCloseable {
                     try{ready&=AsyncGlPrograms.request(select(target,useSpecular,receiverInput,0,false,false));}finally{penumbraValid=true;}
                 }
             }
+            if(span!=null)span.detail(ready?"ready":"waitingForProgram");
             if(!ready)return false;
         }
         boolean barrier=!traceAfterComposite && canCompositeInPlace(target.getColorTexture());
@@ -426,7 +440,10 @@ public final class ShadowPresenter implements AutoCloseable {
             nativeColor=snapshot.texture();nativeView=snapshot.view();
             if(previous!=null)new TextureTarget(previous.texture(),previous).close();
         }
-        var cameraUniform = opticalReconstruction.cameraUniform(encoder,currentCamera,0,useIndirect,false,penumbraValid);
+        GpuBufferSlice cameraUniform;
+        try(var span=StageTiming.gl("resolve.cameraUniform")){
+            cameraUniform=opticalReconstruction.cameraUniform(encoder,currentCamera,0,useIndirect,false,penumbraValid);
+        }
         if(WorldFrameCapture.requested())opticalReconstruction.captureDirectReplay(
                 directRefinementValid&&currentCamera.width==target.width&&currentCamera.height==target.height?directRefinement:null);
         // Both opaque and fractional receivers can derive the same equation at
@@ -435,22 +452,39 @@ public final class ShadowPresenter implements AutoCloseable {
             try{
                 var depth=target.getDepthTextureView();
                 var sampler=RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
-                var planes=opticalReconstruction.reserve(receiverDistanceView,depth);
+                OpticalReceiverReconstruction.Attachment planes;
+                try(var span=StageTiming.gl("resolve.reservePlanes")){
+                    planes=opticalReconstruction.reserve(receiverDistanceView,depth);
+                }
                 boolean continuous=needsCoarseReconstruction(mask.getWidth(0),mask.getHeight(0),target.width,target.height);
-                boolean witnesses=continuous&&CutoutLayers.pending(target.width,target.height);
+                boolean identity=continuous&&identityValid;
                 boolean drawn=false;
                 try{
-                    try(var pass=encoder.createRenderPass(()->"MCVulkanRT optical receiver planes",planes.view,java.util.Optional.empty())){
-                        pass.setPipeline(!continuous?OpticalReceiverReconstruction.RECEIVER:witnesses
-                                ?OpticalReceiverReconstruction.CONTINUOUS_CUTOUT:OpticalReceiverReconstruction.CONTINUOUS);
+                    try(var setup=StageTiming.render("resolve.receiverPassInclusive");
+                        var pass=encoder.createRenderPass(()->"MCVulkanRT optical receiver planes",planes.view,java.util.Optional.empty())){
+                        pass.setPipeline(!continuous?OpticalReceiverReconstruction.RECEIVER:identity
+                                ?OpticalReceiverReconstruction.CONTINUOUS_IDENTITY:OpticalReceiverReconstruction.CONTINUOUS);
                         pass.setUniform("OpticalFrame",cameraUniform);
                         pass.bindTexture("ReceiverDistanceSampler",receiverDistanceView,sampler);
+                        if(identity){
+                            pass.bindTexture("ReceiverIdentitySampler",receiverIdentityView,sampler);
+                            pass.bindTexture("InSampler",maskView,sampler);
+                            // Full display depth is a non-grid sentinel, as for the direct atlas.
+                            pass.bindTexture("PenumbraSampler",penumbraValid?penumbraView:depth,sampler);
+                            pass.bindTexture("SpecularSampler",useSpecular?specularView:depth,sampler);
+                            pass.bindTexture("IndirectSampler",useIndirect?indirectView:depth,sampler);
+                        }
                         pass.bindTexture("ReceiverMotionSampler",TerrainDiffuseReceiver.motion(),sampler);
                         pass.bindTexture("DepthSampler",depth,sampler);
-                        if(witnesses)CutoutLayers.drawReceiverWitnesses(pass);else pass.draw(3,1,0,0);
+                        try(var span=StageTiming.gl(identity?"resolve.receiverIdentity":continuous?"resolve.receiverContinuous":"resolve.receiverExact")){
+                            if(span!=null)span.units((long)planes.view.getWidth(0)*planes.view.getHeight(0));
+                            pass.draw(3,1,0,0);
+                        }
                     }
                     drawn=true;
-                }finally{opticalReconstruction.finish(planes,drawn);}
+                }finally{
+                    try(var span=StageTiming.render("resolve.finishPlanes")){opticalReconstruction.finish(planes,drawn);}
+                }
             }
             catch(com.mojang.blaze3d.GpuOutOfMemoryException failure){
                 MCVulkanRTClient.LOG.warn("Unable to allocate receiver planes; skipping lighting frame",failure);
@@ -461,11 +495,13 @@ public final class ShadowPresenter implements AutoCloseable {
         if(barrier){
             // The full-screen triangle reads NativeSampler ONLY at the pixel it writes.
             // ARB_texture_barrier permits exactly one same-texel read/write per invocation.
-            nativeColorBarrier();
+            try(var span=StageTiming.gl("resolve.colorBarrier")){nativeColorBarrier();}
             top.ceroxe.mcvulkanrt.diagnostics.ComponentTiming.count("delivery.inPlaceComposites",1);
         }else{
             long copyStarted=top.ceroxe.mcvulkanrt.diagnostics.ComponentTiming.start();
-            encoder.copyTextureToTexture(target.getColorTexture(), nativeColor, 0, 0, 0, 0, 0, target.width, target.height);
+            try(var span=StageTiming.gl("resolve.nativeColorCopy")){
+                encoder.copyTextureToTexture(target.getColorTexture(), nativeColor, 0, 0, 0, 0, 0, target.width, target.height);
+            }
             top.ceroxe.mcvulkanrt.diagnostics.ComponentTiming.end("delivery.nativeColorCopy",copyStarted);
             top.ceroxe.mcvulkanrt.diagnostics.ComponentTiming.count("delivery.nativeColorCopiedBytes",4L*target.width*target.height);
         }
@@ -569,7 +605,7 @@ public final class ShadowPresenter implements AutoCloseable {
             drawLighting(encoder,target,target.getColorTextureView(),input,useSpecular,receiverInput,cameraUniform,0,inlineReceiver);
         if(CutoutLayers.pending(target.width,target.height)){
             if(traceReceivers)WorldFrameCapture.texture("01q-before-layers",target.getColorTexture());
-            nativeColorBarrier();
+            try(var span=StageTiming.gl("resolve.layerBarrier")){nativeColorBarrier();}
             drawLighting(encoder,target,target.getColorTextureView(),target.getColorTextureView(),useSpecular,
                     receiverInput,cameraUniform,0,inlineReceiver,true);
             if(traceReceivers){
@@ -640,7 +676,9 @@ public final class ShadowPresenter implements AutoCloseable {
             }
         }
         var descriptor=RenderPassDescriptor.create(()->"MCVulkanRT native terrain lighting").withColorAttachment(output);
-        try (var pass = encoder.createRenderPass(descriptor.withRenderArea(new RenderPass.RenderArea(0,0,output.getWidth(0),output.getHeight(0))))) {
+        try (var stage=StageTiming.steps("resolve.openPass",StageTiming.camera(),StageTiming.sequence());
+             var pass = encoder.createRenderPass(descriptor.withRenderArea(new RenderPass.RenderArea(0,0,output.getWidth(0),output.getHeight(0))))) {
+            stage.next("resolve.selectPipeline");
             boolean mineralOnly=!SPECULAR_DIAGNOSTIC && opticalDiffuse==null && TerrainDiffuseReceiver.needsMineralReceiver()
                     && matches(TerrainDiffuseReceiver.current(),target.width,target.height);
             boolean identity=identityValid&&opticalDiffuse!=null&&!inlineReceiver;
@@ -650,27 +688,40 @@ public final class ShadowPresenter implements AutoCloseable {
             boolean coarseSheet=!layers&&opticalDiffuse!=null&&!inlineReceiver
                     &&needsCoarseReconstruction(mask.getWidth(0),mask.getHeight(0),target.width,target.height);
             var pipeline=select(target,useSpecular,opticalDiffuse,trace,inlineReceiver,layers);
+            stage.next("resolve.setPipeline");
             pass.setPipeline(pipeline);
+            stage.next("resolve.bindUniforms");
             pass.setUniform("Fog", RenderSystem.getShaderFog());
             pass.setUniform("OpticalFrame", cameraUniform);
+            stage.next("resolve.bindTextures");
             var sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
-            pass.bindTexture("InSampler", maskView, sampler);
+            // Only the certified HDR quad uses textureLod. Explicit texelFetch
+            // in the strict path remains point sampled with either sampler.
+            var lightSampler=coarseSheet&&identity&&FLOAT_GAIN&&trace==0
+                    ?RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR):sampler;
+            pass.bindTexture("InSampler", maskView, lightSampler);
             pass.bindTexture("DepthSampler", target.getDepthTextureView(), sampler);
             pass.bindTexture("NativeSampler", input, sampler);
             // Full-size depth is a non-atlas sentinel (the shader checks the grid extent).
             boolean refined=directRefinementValid&&currentCamera!=null&&currentCamera.width==target.width&&currentCamera.height==target.height;
             pass.bindTexture("DirectRefinementSampler",refined?directRefinementView:target.getDepthTextureView(),sampler);
-            if(useSpecular)pass.bindTexture("SpecularSampler",specularView,sampler);
+            if(useSpecular)pass.bindTexture("SpecularSampler",specularView,lightSampler);
             if(penumbraValid)pass.bindTexture("PenumbraSampler",penumbraView,sampler);
             if(identity)pass.bindTexture("ReceiverIdentitySampler",receiverIdentityView,sampler);
             if(opticalDiffuse!=null){
-                pass.bindTexture("IndirectSampler",opticalDiffuse,sampler);
+                pass.bindTexture("IndirectSampler",opticalDiffuse,lightSampler);
                 if(inlineReceiver)pass.bindTexture("ReceiverDistanceSampler",receiverDistanceView,sampler);
                 else pass.bindTexture("ReceiverPlaneSampler",opticalReconstruction.planes(),sampler);
             }
             if(layers || opticalDiffuse!=null)pass.bindTexture("ReceiverMotionSampler",TerrainDiffuseReceiver.motion(),sampler);
             if(layers || opticalDiffuse!=null || mineralOnly)pass.bindTexture("ReceiverMaterialSampler",TerrainDiffuseReceiver.current(),sampler);
-            if(layers||witnesses)CutoutLayers.draw(pass,layers);else pass.draw(3, 1, 0, 0);
+            stage.close();
+            try(var span=StageTiming.gl(trace!=0?"resolve.traceDraw":layers?"resolve.layerDraw":witnesses?"resolve.witnessDraw":
+                    coarseSheet?"resolve.continuousDraw":inlineReceiver?"resolve.inlineDraw":"resolve.opaqueDraw")){
+                if(span!=null){span.units((long)output.getWidth(0)*output.getHeight(0));span.detail(pipeline.getLocation().toString());}
+                if(layers||witnesses)CutoutLayers.draw(pass,layers);else pass.draw(3, 1, 0, 0);
+            }
+            stage.next("resolve.diagnosticsAndClose");
             if(trace==0 && (WorldFrameCapture.requested() || TRACE_DRAWS && tracedDraws<32)
                     && output.texture()==target.getColorTexture()){
                 tracedDraws++;

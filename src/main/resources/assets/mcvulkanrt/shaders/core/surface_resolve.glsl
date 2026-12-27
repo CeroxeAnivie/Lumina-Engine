@@ -29,6 +29,50 @@ bool compatibleGain(ivec2 base,vec4 matches){
     }
     return !any(lessThan((low-1.)*(high-1.),vec3(0.)));
 }
+// Only uncertain footprints need an identity vote. Reject unsupported
+// planes first: a layer behind a hit has no use for its native IDs.
+vec4 surfaceMatches(SurfaceDescriptor s,ivec2 grid,ivec2 screen,ivec2 base,vec2 fraction,bool exact){
+    bool strict=s.coverage<1.||!staticReceiver(s.packet.rg);
+    bool continuous=!strict && s.packet.y>0. && s.packet.a>=0.;
+    uvec3 identities[4];vec4 matches=vec4(0.),mass=vec4(0.);
+    uvec3 commonIdentity=uvec3(0xffffffffu);
+    bool identityConflict=false;
+    for(int i=0;i<(exact?1:4);i++){
+        ivec2 tap=base+ivec2(i&1,i>>1);
+        float match=sameSurface(s,tap,grid,screen,exact);
+        if(!(match>0.))continue;
+        uvec4 id=texelFetch(ReceiverIdentitySampler,tap,0);
+        if(id.w!=1u||any(equal(id.xyz,uvec3(0xffffffffu))))continue;
+        matches[i]=match;
+        identities[i]=uvec3(id.xy,strict?id.z:0u);
+        continuous=continuous && match==1.;
+        if(commonIdentity.x==0xffffffffu)commonIdentity=identities[i];
+        else identityConflict=identityConflict||any(notEqual(commonIdentity,identities[i]));
+    }
+    if(!identityConflict || (continuous && compatibleGain(base,matches)))return matches;
+    // Compare whole sheets. One equal-weight neighbour cannot cancel three
+    // corroborating samples on the same face.
+    for(int i=0;i<4;i++){
+        if(!(matches[i]>0.))continue;
+        vec2 axis=mix(1.-fraction,fraction,vec2(i&1,i>>1));
+        int group=i;
+        for(int j=0;j<i;j++){
+            if(matches[j]>0. && all(equal(identities[j],identities[i]))){group=j;break;}
+        }
+        mass[group]+=matches[i]*axis.x*axis.y;
+    }
+    int reference=-1;float best=0.,conflict=0.;
+    for(int i=0;i<4;i++){
+        if(mass[i]>best){reference=i;conflict=best;best=mass[i];}
+        else conflict=max(conflict,mass[i]);
+    }
+    if(reference<0)return vec4(0.);
+    if(conflict==0.)return matches;
+    for(int i=0;i<4;i++){
+        if(matches[i]>0. && any(notEqual(identities[i],identities[reference])))matches[i]=0.;
+    }
+    return matches*smoothstep(0.,best,best-conflict);
+}
 #endif
 #endif
 LightingEvidence resolveSurface(SurfaceDescriptor s,ivec2 grid,ivec2 screen){
@@ -54,63 +98,32 @@ LightingEvidence resolveSurface(SurfaceDescriptor s,ivec2 grid,ivec2 screen){
     if(EvidenceFlags.y==0 && !exact && !staticReceiver(s.packet.rg))return result;
     bool sharedSheet=false;
 #ifdef CONTINUOUS_SHEET
-    // The producer proved the entire quad against each tap's own plane.
-    // It did not classify the lighting: source/identity/contour checks remain.
+    // The identity producer also proved one owner, ordinary gain, full
+    // additive support and no special contour records at all four taps.
     if(!exact&&inside(base,grid)&&inside(base+1,grid)&&s.coverage==1.
             &&staticReceiver(s.packet.rg)&&s.packet.y>0.&&s.packet.a>=0.)
         sharedSheet=texelFetch(ReceiverPlaneSampler,base,0).w<0.;
 #endif
 #ifdef RECEIVER_IDENTITY
     if(any(notEqual(textureSize(ReceiverIdentitySampler,0),grid)))return result;
-    // Instance slots belong to this native packet only. The raster has no
-    // TLAS indices: establish the reference ray by surface correspondence,
-    // never by equating a GL draw or sprite number to a native instance.
-    // A completely witnessed static sheet owns the hit across draw, geometry
-    // and instance boundaries. Never mix a partial witness into that group.
-    bool strict=s.coverage<1.||!staticReceiver(s.packet.rg);
-    bool continuous=!strict && s.packet.y>0. && s.packet.a>=0.;
-    uvec3 identities[4];vec4 matches=vec4(0.),mass=vec4(0.);
-    uvec3 commonIdentity=uvec3(0xffffffffu);
-    bool identityConflict=false;
-    for(int i=0;i<(exact?1:4);i++){
-        ivec2 offset=ivec2(i&1,i>>1),tap=base+offset;
-        if(!inside(tap,grid))continue;
-        uvec4 id=texelFetch(ReceiverIdentitySampler,tap,0);
-        if(id.w!=1u||any(equal(id.xyz,uvec3(0xffffffffu))))continue;
-        matches[i]=sharedSheet?1.:sameSurface(s,tap,grid,screen,exact);
-        if(!(matches[i]>0.))continue;
-        identities[i]=uvec3(id.xy,strict?id.z:0u);
-        continuous=continuous && matches[i]==1.;
-        if(commonIdentity.x==0xffffffffu)commonIdentity=identities[i];
-        else identityConflict=identityConflict||any(notEqual(commonIdentity,identities[i]));
+#if defined(CONTINUOUS_SHEET) && FLOAT_GAIN
+    if(sharedSheet){
+        vec2 uv=(position+.5)/vec2(grid);
+        result.direct=textureLod(InSampler,uv,0.).rgb;
+        result.mass.x=1.;
+        if(EvidenceFlags.x!=0&&all(equal(textureSize(IndirectSampler,0),grid))){
+            result.indirect=textureLod(IndirectSampler,uv,0.).rgb;result.mass.y=1.;
+        }
+#if DIRECTIONAL_SPECULAR
+        if(all(equal(textureSize(SpecularSampler,0),grid))){
+            result.reflection=textureLod(SpecularSampler,uv,0.).rgb;result.mass.z=1.;
+        }
+#endif
+        if(EvidenceFlags.z==0)result.direct=displayDirectGain(result.direct,grid,screen,s.visible.xy,s.visible.z);
+        return result;
     }
-    // Compare whole sheets, not individual taps. A single equal-weight
-    // neighbour must not cancel three corroborating samples on the same face.
-    if(identityConflict){
-        for(int i=0;i<4;i++){
-            if(!(matches[i]>0.))continue;
-            vec2 axis=mix(1.-fraction,fraction,vec2(i&1,i>>1));
-            int group=i;
-            for(int j=0;j<i;j++){
-                if(matches[j]>0. && all(equal(identities[j],identities[i]))){group=j;break;}
-            }
-            mass[group]+=matches[i]*axis.x*axis.y;
-        }
-        int reference=-1;float best=0.,conflict=0.;
-        for(int i=0;i<4;i++){
-            if(mass[i]>best){reference=i;conflict=best;best=mass[i];}
-            else conflict=max(conflict,mass[i]);
-        }
-        // Proof checked the plane, normal and intervening raster coverage.
-        // Gains may still conflict on that sheet; arbitrate only handoffs.
-        if(reference<0)matches=vec4(0.);
-        else if(conflict>0. && !(continuous && compatibleGain(base,matches))){
-            for(int i=0;i<4;i++){
-                if(matches[i]>0. && any(notEqual(identities[i],identities[reference])))matches[i]=0.;
-            }
-            matches*=smoothstep(0.,best,best-conflict);
-        }
-    }
+#endif
+    vec4 matches=sharedSheet?vec4(1.):surfaceMatches(s,grid,screen,base,fraction,exact);
 #endif
 #else
     // Without hit geometry only the primary ray at its own pixel is usable.
@@ -123,6 +136,19 @@ LightingEvidence resolveSurface(SurfaceDescriptor s,ivec2 grid,ivec2 screen){
     DirectFootprint f;f.base=base;f.support=vec4(0.);
     ivec2 anchor=ivec2(floor(position+.5));
     bool contours=!exact && all(equal(textureSize(PenumbraSampler,0),grid));
+#ifdef CUTOUT_LAYERS
+    // No opaque contour fitting on fractional sheets. Only the anchor
+    // packet can identify a separate receiver with its own visibility mask.
+    vec4 layerAnchor=contours&&inside(anchor,grid)?texelFetch(PenumbraSampler,anchor,0):vec4(0.);
+    if(!finite4(layerAnchor))layerAnchor=vec4(0.);
+#endif
+#endif
+    int taps=exact?1:4;
+#if defined(CUTOUT_LAYERS) && defined(RECEIVER_IDENTITY)
+    // Nothing on this layer can use a neighbour's RGB, GI or reflection.
+    // The two independent display-site records are still eligible: the
+    // secondary plane carries its own mask, the atlas its own hit distance.
+    if(!any(greaterThan(matches,vec4(0.))))taps=0;
 #endif
 #if OPTICAL_DIFFUSE
     bool hasIndirect=EvidenceFlags.x!=0 && all(equal(textureSize(IndirectSampler,0),grid));
@@ -131,10 +157,13 @@ LightingEvidence resolveSurface(SurfaceDescriptor s,ivec2 grid,ivec2 screen){
     bool hasReflection=all(equal(textureSize(SpecularSampler,0),grid));
 #endif
     vec3 sum=vec3(0.);
-    for(int i=0;i<(exact?1:4);i++){
+    for(int i=0;i<taps;i++){
         ivec2 offset=ivec2(i&1,i>>1),tap=base+offset;
 #if OPTICAL_DIFFUSE && SUN_PENUMBRA
-        f.gain[i]=vec3(1.);f.contour[i]=vec4(0.);
+        f.gain[i]=vec3(1.);
+#ifndef CUTOUT_LAYERS
+        f.contour[i]=vec4(0.);
+#endif
 #endif
         if(!inside(tap,grid))continue;
         vec2 axis=mix(1.-fraction,fraction,vec2(offset));
@@ -153,7 +182,7 @@ LightingEvidence resolveSurface(SurfaceDescriptor s,ivec2 grid,ivec2 screen){
         probeBilinear[i]=spatial;probeMatch[i]=match;
 #endif
 #endif
-#if OPTICAL_DIFFUSE && SUN_PENUMBRA
+#if OPTICAL_DIFFUSE && SUN_PENUMBRA && !defined(CUTOUT_LAYERS)
         if(contours){
             vec4 packet=texelFetch(PenumbraSampler,tap,0);
             if(finite4(packet))f.contour[i]=packet;
@@ -189,7 +218,12 @@ LightingEvidence resolveSurface(SurfaceDescriptor s,ivec2 grid,ivec2 screen){
 #endif
 #if OPTICAL_DIFFUSE && SUN_PENUMBRA
         if(contours){
+#ifdef CUTOUT_LAYERS
+            vec4 e=all(equal(tap,anchor))?layerAnchor:texelFetch(PenumbraSampler,tap,0);
+            if(!finite4(e))e=vec4(0.);
+#else
             vec4 e=f.contour[i];
+#endif
             if(e.r==0.&&e.g<=-5.&&e.g>=-7.&&!onEmitterFace(e,tap,grid,s.rest.xy,s.rest.z))continue;
             if(e.r>=2.&&any(notEqual(tap,anchor)))continue;
             f.support[i]=match;f.gain[i]=gain;
@@ -220,18 +254,26 @@ LightingEvidence resolveSurface(SurfaceDescriptor s,ivec2 grid,ivec2 screen){
     if(contours){
         int k=footprintIndex(f,anchor);
         if(k>=0){
+#ifdef CUTOUT_LAYERS
+            vec4 packet=layerAnchor;
+#else
             vec4 packet=f.contour[k];
-            if(packet.r>=2.||packet.r< -2.){
+#endif
+            bool secondary=packet.r< -2.&&packet.r> -2048.;
+            if(secondary||(result.mass.x>0.&&(packet.r>=2.||packet.r<= -2048.))){
                 vec3 detail=packedDisplayGain(s,f,result.direct,anchor,packet,grid,screen);
-                float confidence=packet.r< -2.&&packet.r> -2048.?1.:evidenceSupport(result.mass.x);
+                float confidence=secondary?1.:evidenceSupport(result.mass.x);
                 result.direct=mix(result.direct,detail,confidence);
-            }else if(abs(packet.r)==1.5 || packet.g!=0. || abs(f.contour[0].r)==1.5
+            }
+#ifndef CUTOUT_LAYERS
+            else if(abs(packet.r)==1.5 || packet.g!=0. || abs(f.contour[0].r)==1.5
                     || abs(f.contour[1].r)==1.5 || abs(f.contour[2].r)==1.5 || abs(f.contour[3].r)==1.5)
                 result.direct=contourGain(f,result.direct,anchor,position,vec2(grid)/vec2(screen),result.mass.x);
             if(abs(f.contour[0].r)==1.5 && (any(greaterThan(f.contour[0].ba,vec2(0.))) || any(lessThan(f.support,vec4(1.)))))
                 result.direct=resolveSegmentShadow(s,f,result.direct,grid,screen,fraction);
             else if(result.mass.x<.4 && (packet.r== -1. || packet.r==0.))
                 result.direct=sheetShadow(s,f,result.direct,grid,screen,fraction,result.mass.x);
+#endif
 #if RECEIVER_TRACE
             traceAnchor=vec4(vec2(anchor),float(f.support[k]>0.),f.support[k]);
 #endif

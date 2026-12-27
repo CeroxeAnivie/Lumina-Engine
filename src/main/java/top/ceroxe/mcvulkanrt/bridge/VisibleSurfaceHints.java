@@ -1,5 +1,7 @@
 package top.ceroxe.mcvulkanrt.bridge;
 
+import top.ceroxe.mcvulkanrt.diagnostics.StageTiming;
+
 import com.mojang.blaze3d.opengl.GlTexture;
 import com.mojang.blaze3d.textures.GpuTextureView;
 import java.nio.ByteOrder;
@@ -86,7 +88,11 @@ public final class VisibleSurfaceHints implements AutoCloseable {
                 glSamplerParameteri(nearest,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
                 glSamplerParameteri(nearest,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
             }
-            var imported=importTarget(target);
+            Imported imported;
+            try(var span=StageTiming.cpu("raster.importTarget",camera.sequence,target.frameSequence())){
+                imported=importTarget(target);
+            }
+            try(var span=StageTiming.cpu("raster.projectionUniforms",camera.sequence,target.frameSequence())){
             var p=camera.projection();
             // Convert *before* the inverse/float upload; evaluating 1-reverseDepth
             // per pixel in float would throw away most of reverse-Z's distant precision.
@@ -100,6 +106,7 @@ public final class VisibleSurfaceHints implements AutoCloseable {
                     (float)inverse.m30(),(float)inverse.m31(),(float)inverse.m32(),(float)inverse.m33()});
             glProgramUniformMatrix3fv(program,7,false,new float[]{
                     (float)c[0],(float)c[4],(float)c[8],(float)c[1],(float)c[5],(float)c[9],(float)c[2],(float)c[6],(float)c[10]});
+            }
             int image=glGetIntegeri(GL_IMAGE_BINDING_NAME,0),level=glGetIntegeri(GL_IMAGE_BINDING_LEVEL,0);
             boolean layered=glGetIntegeri(GL_IMAGE_BINDING_LAYERED,0)!=0;
             int layer=glGetIntegeri(GL_IMAGE_BINDING_LAYER,0),access=glGetIntegeri(GL_IMAGE_BINDING_ACCESS,0),format=glGetIntegeri(GL_IMAGE_BINDING_FORMAT,0);
@@ -111,9 +118,12 @@ public final class VisibleSurfaceHints implements AutoCloseable {
             try {
                 // Native only borrows a completed slot. The GPU semaphore wait additionally
                 // transfers ownership/layout to GL without a GPU-to-CPU completion wait.
-                glSemaphoreParameterui64EXT(imported.semaphore,GL_D3D12_FENCE_VALUE_EXT,target.acquireValue());
-                glWaitSemaphoreEXT(imported.semaphore,NO_BUFFERS,imported.textureBinding,GENERAL);
+                try(var span=StageTiming.gl("raster.acquireFence",camera.sequence,target.frameSequence())){
+                    glSemaphoreParameterui64EXT(imported.semaphore,GL_D3D12_FENCE_VALUE_EXT,target.acquireValue());
+                    glWaitSemaphoreEXT(imported.semaphore,NO_BUFFERS,imported.textureBinding,GENERAL);
+                }
                 check("Acquire visible-surface target in GL");
+                try(var span=StageTiming.cpu("raster.bindInputs",camera.sequence,target.frameSequence())){
                 glUseProgram(program);
                 glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,depth);
                 glActiveTexture(GL_TEXTURE6);glBindTexture(GL_TEXTURE_2D,geometry);
@@ -121,8 +131,14 @@ public final class VisibleSurfaceHints implements AutoCloseable {
                 glBindSampler(7,nearest);glProgramUniform1i(program,11,owner==0?0:1);
                 glBindSampler(0,nearest);glBindSampler(6,nearest);
                 glBindImageTexture(0,imported.texture,0,false,0,GL_WRITE_ONLY,GL_RGBA32F);
-                glDispatchCompute((target.gridWidth()+7)/8,(target.gridHeight()+7)/8,1);
-                glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+                }
+                try(var span=StageTiming.gl("raster.dispatch",camera.sequence,target.frameSequence())){
+                    if(span!=null){span.units((long)target.gridWidth()*target.gridHeight());span.detail(owner==0?"geometry":"owner");}
+                    glDispatchCompute((target.gridWidth()+7)/8,(target.gridHeight()+7)/8,1);
+                }
+                try(var span=StageTiming.gl("raster.imageBarrier",camera.sequence,target.frameSequence())){
+                    glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+                }
                 check("Produce visible-surface hints");
             }finally{
                 glBindImageTexture(0,image,level,layered,layer,image==0?GL_READ_ONLY:access,image==0?GL_RGBA8:format);
@@ -132,11 +148,15 @@ public final class VisibleSurfaceHints implements AutoCloseable {
                 glActiveTexture(GL_TEXTURE6);glBindTexture(GL_TEXTURE_2D,texture6);
                 glActiveTexture(activeUnit);glUseProgram(priorProgram);
             }
+            try(var span=StageTiming.gl("raster.signalFence",camera.sequence,target.frameSequence())){
             glSemaphoreParameterui64EXT(imported.semaphore,GL_D3D12_FENCE_VALUE_EXT,target.readyValue());
             check("Set visible-surface fence");
             glSignalSemaphoreEXT(imported.semaphore,NO_BUFFERS,imported.textureBinding,GENERAL);
             check("Publish visible-surface hints");
-            glFlush(); // native may queue a wait before any later GL draw or swap
+            }
+            try(var span=StageTiming.cpu("raster.flush",camera.sequence,target.frameSequence())){
+                glFlush(); // native may queue a wait before any later GL draw or swap
+            }
             return true;
         }catch(RuntimeException|LinkageError failure){
             // An uncertain write must not be recycled or cause native to wait on a

@@ -85,26 +85,42 @@ vec3 supportedGain(vec3 sum,float mass){
     return mix(vec3(1.),sum/max(mass,1.e-6),evidenceSupport(mass));
 }
 // The atlas is row-major, top down. Cells own pixel centres, not fixed rectangles.
-vec3 displayDirectGain(vec3 coarse,ivec2 grid,ivec2 viewport,vec2 ndc,float depth){
+vec4 directSite(ivec2 grid,ivec2 viewport){
     if(all(equal(viewport,grid))||any(greaterThan(viewport,4*grid))||any(lessThan(viewport,grid))
-            ||any(notEqual(textureSize(DirectRefinementSampler,0),grid)))return coarse;
+            ||any(notEqual(textureSize(DirectRefinementSampler,0),grid)))return vec4(0.);
     ivec2 pixel=ivec2(int(gl_FragCoord.x),viewport.y-1-int(gl_FragCoord.y));
     ivec2 cell=((2*pixel+1)*grid)/(2*viewport);
     int index=cell.y*grid.x+cell.x,header=index/4;
     vec4 pointers=texelFetch(DirectRefinementSampler,ivec2(header%grid.x,header/grid.x),0);
     float pointer=pointers[index%4];
-    if(!(pointer>=1. && pointer<=float(grid.x*grid.y)) || floor(pointer)!=pointer)return coarse;
+    if(!(pointer>=1. && pointer<=float(grid.x*grid.y)) || floor(pointer)!=pointer)return vec4(0.);
     int job=int(pointer)-1;
     ivec2 first=(2*cell*viewport+grid-1)/(2*grid),offset=pixel-first;
     ivec2 stride=(viewport+grid-1)/grid;
-    if(any(lessThan(offset,ivec2(0)))||any(greaterThanEqual(offset,stride)))return coarse;
+    if(any(lessThan(offset,ivec2(0)))||any(greaterThanEqual(offset,stride)))return vec4(0.);
     int start=(grid.x*grid.y+3)/4;
-    if(job>=(grid.x*grid.y-start)/(stride.x*stride.y))return coarse;
+    if(job>=(grid.x*grid.y-start)/(stride.x*stride.y))return vec4(0.);
     int address=start+job*stride.x*stride.y+offset.y*stride.x+offset.x;
-    if(address<start||address>=grid.x*grid.y)return coarse;
+    if(address<start||address>=grid.x*grid.y)return vec4(0.);
     vec4 detail=texelFetch(DirectRefinementSampler,ivec2(address%grid.x,address/grid.x),0);
+    return detail.w>0.&&finite4(detail)&&all(greaterThanEqual(detail.rgb,vec3(0.)))?detail:vec4(0.);
+}
+#if OPTICAL_DIFFUSE && defined(CUTOUT_LAYERS) && !defined(INLINE_RECEIVER_PLANE)
+// One current camera ray per display pixel. Share only the raw record;
+// every visible layer must still prove its own depth before using it.
+#define LAYER_DIRECT_SITE
+vec4 layerSite=vec4(0.,0.,0.,-1.);
+#endif
+vec3 displayDirectGain(vec3 coarse,ivec2 grid,ivec2 viewport,vec2 ndc,float depth){
+#ifdef LAYER_DIRECT_SITE
+    if(layerSite.w<0.)layerSite=directSite(grid,viewport);
+    vec4 detail=layerSite;
+#else
+    vec4 detail=directSite(grid,viewport);
+#endif
+    if(!(detail.w>0.))return coarse;
     vec4 v=ViewFromClip*vec4(ndc,depth,1.);
-    if(!(v.w>0.) || !(detail.w>0.) || !finite4(v) || !finite4(detail) || any(lessThan(detail.rgb,vec3(0.))))return coarse;
+    if(!(v.w>0.) || !finite4(v))return coarse;
     float distance=length(v.xyz/v.w);
     if(abs(detail.w-distance)>max(.00025,.0002*distance))return coarse;
     PATH(25)
@@ -124,7 +140,9 @@ struct DirectFootprint {
     ivec2 base;
     vec4 support;
     vec3 gain[4];
+#ifndef CUTOUT_LAYERS
     vec4 contour[4];
+#endif
 };
 int footprintIndex(DirectFootprint f,ivec2 q){
     ivec2 offset=q-f.base;
@@ -304,7 +322,9 @@ vec3 packedDisplayGain(SurfaceDescriptor s,DirectFootprint f,vec3 factor,ivec2 a
     }
     return factor;
 }
+#ifndef CUTOUT_LAYERS
 #moj_import <mcvulkanrt:surface_contours.glsl>
+#endif
 #endif
 vec3 addedRadiance(vec4 material,vec3 specular, vec3 indirect,out float shelter) {
     shelter=0.;

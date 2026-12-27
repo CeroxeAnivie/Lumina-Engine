@@ -242,7 +242,8 @@ final class DielectricComposite implements AutoCloseable {
             var depth=WorldAtmosphere.receiverDepth();
             if(depth!=null)WorldFrameCapture.interfaceDepth("08-fill-depth",depth.texture());
         }
-        try (var pass = encoder.createRenderPass(attachments)) {
+        try (var timing=top.ceroxe.mcvulkanrt.diagnostics.StageTiming.gl("optics.dielectricPass");
+             var pass = encoder.createRenderPass(attachments)) {
             pass.setUniform("DielectricFrame", frameUniform);
             pass.setUniform("Fog", RenderSystem.getShaderFog());
             pass.setUniform("Globals", RenderSystem.getGlobalSettingsUniform());

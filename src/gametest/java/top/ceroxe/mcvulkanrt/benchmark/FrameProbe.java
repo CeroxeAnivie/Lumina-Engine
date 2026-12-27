@@ -84,7 +84,7 @@ public final class FrameProbe {
         loadedMin = Math.min(loadedMin, loaded); loadedMax = Math.max(loadedMax, loaded);
         sectionsMin = Math.min(sectionsMin, sections); sectionsMax = Math.max(sectionsMax, sections);
         ComponentTiming.traceFrame(last==0?0:now-last,
-            client.player==null?0:client.player.getYRot(),client.player==null?0:client.player.getXRot());
+            client.player==null?0:client.player.getYRot(),client.player==null?0:client.player.getXRot(),now);
         last = now;
         if (slowFrame.isEnabled()) slowFrame.begin();
     }

@@ -55,7 +55,8 @@ loom.runs.configureEach {
                   'disableDielectricRefinement', 'disableLiquidMedia', 'disableLiquidBatching',
                   'disableLiquidSurface', 'disableShadowMotion', 'disableShadowReconstruction',
                   'disableEarlyRtSubmit', 'disableStagedBufferReuse', 'featureGeometryDisabled', 'vanillaWater',
-                  'visibleSurfaceShadow', 'debugWaterPhotonPath', 'debugReceiverTrace', 'capturePhotonOnly']) {
+                  'visibleSurfaceShadow', 'debugWaterPhotonPath', 'debugReceiverTrace', 'capturePhotonOnly',
+                  'stageTiming', 'stageGlTiming', 'nativeGpuTiming']) {
         def selected = launchToggle(flag)
         if (selected != null) vmArg "-Dmcvulkanrt.${flag}=${selected}"
     }

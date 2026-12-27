@@ -76,7 +76,7 @@ final class WaterSweepCapture implements AutoCloseable {
                 var terrain = TerrainBridge.snapshot();
                 timingScenes[frames] = new TimingScene(view.sequence, terrain.sequence(), terrain.sections().size(),
                         terrain.optics().resident().size(), TerrainRenderer.tracedFrames(), TerrainRenderer.reusedFrames());
-                ComponentTiming.traceFrame(interval, yaw, pitch);
+                ComponentTiming.traceFrame(interval, yaw, pitch,finishTimes[frames]);
             }
         }
         if (view.width != width || view.height != height) {

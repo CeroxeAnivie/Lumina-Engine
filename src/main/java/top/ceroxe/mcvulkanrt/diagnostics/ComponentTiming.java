@@ -36,6 +36,10 @@ public final class ComponentTiming {
         return () -> windowEndListeners.remove(listener);
     }
     public static void traceFrame(long interval,float yaw,float pitch){
+        traceFrame(interval,yaw,pitch,StageTiming.ENABLED?System.nanoTime():0);
+    }
+    public static void traceFrame(long interval,float yaw,float pitch,long endNs){
+        if(StageTiming.ENABLED)StageTiming.interval(window,endNs,interval,yaw,pitch);
         if(!ENABLED||!TRACE||window==null)return;
         var now=snapshot();
         if(interval>=16_666_667L){

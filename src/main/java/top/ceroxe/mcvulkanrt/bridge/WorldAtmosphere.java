@@ -1,5 +1,7 @@
 package top.ceroxe.mcvulkanrt.bridge;
 
+import top.ceroxe.mcvulkanrt.diagnostics.StageTiming;
+
 import com.mojang.blaze3d.GpuFormat;
 import com.mojang.blaze3d.PrimitiveTopology;
 import com.mojang.blaze3d.buffers.GpuBuffer;
@@ -141,7 +143,7 @@ public final class WorldAtmosphere {
             finishedWorld.ensure(target);
             enc.copyTextureToTexture(target.getColorTexture(),finishedWorld.texture,0,0,0,0,0,target.width,target.height);
         }
-        try(var pass=enc.createRenderPass(()->"MCVulkanRT terrain diffuse resolve", target.getColorTextureView(),Optional.empty())){
+        try(var timing=StageTiming.gl("atmosphere.terrainResolve");var pass=enc.createRenderPass(()->"MCVulkanRT terrain diffuse resolve", target.getColorTextureView(),Optional.empty())){
             pass.setPipeline(TERRAIN_FILL);pass.setUniform("AtmosphereFrame",uniform);
             pass.bindTexture("NativeSampler",inPlace?target.getColorTextureView():finishedWorld.view,nearest);
             pass.setUniform("BounceFrame",bounceFrame);pass.bindTexture("HistorySampler",WorldBounceField.view(),nearest);
@@ -164,7 +166,7 @@ public final class WorldAtmosphere {
                     GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING, depth.getFormat(), target.width, target.height, 1, 1));
         }
         LiquidTargetCopy.copy(enc, depth, receiverDepth.texture(), target.width, target.height);
-        try (var pass = enc.createRenderPass(() -> "MCVulkanRT local diffuse fill",diffuseFill.view,Optional.empty())) {
+        try (var timing=StageTiming.gl("atmosphere.diffuseFill");var pass = enc.createRenderPass(() -> "MCVulkanRT local diffuse fill",diffuseFill.view,Optional.empty())) {
             pass.setPipeline(DIFFUSE_FILL); pass.setUniform("AtmosphereFrame", uniform);
             pass.setUniform("BounceFrame",bounceFrame);pass.bindTexture("HistorySampler",WorldBounceField.view(),nearest);
             pass.bindTexture("DepthSampler", target.getDepthTextureView(), nearest);
@@ -185,11 +187,11 @@ public final class WorldAtmosphere {
         var enc=RenderSystem.getDevice().createCommandEncoder();var cache=RenderSystem.getSamplerCache();
         var nearest=cache.getClampToEdge(FilterMode.NEAREST);var linear=cache.getClampToEdge(FilterMode.LINEAR);
         var field=mc.getTextureManager().getTexture(WEATHER).getTextureView();
-        try (var pass = enc.createRenderPass(() -> "MCVulkanRT cloud slab", clouds.view, Optional.empty())) {
+        try (var timing=StageTiming.gl("atmosphere.cloudSlab");var pass = enc.createRenderPass(() -> "MCVulkanRT cloud slab", clouds.view, Optional.empty())) {
             pass.setPipeline(CLOUD); pass.setUniform("AtmosphereFrame", uniform);
             pass.bindTexture("NativeSampler", field, cache.getRepeat(FilterMode.LINEAR)); pass.draw(3,1,0,0);
         }
-        try (var pass = enc.createRenderPass(() -> "MCVulkanRT aerial perspective", target.getColorTextureView(), Optional.empty())) {
+        try (var timing=StageTiming.gl("atmosphere.aerialPerspective");var pass = enc.createRenderPass(() -> "MCVulkanRT aerial perspective", target.getColorTextureView(), Optional.empty())) {
             pass.setPipeline(RESOLVE); pass.setUniform("AtmosphereFrame", uniform);
             pass.bindTexture("InSampler", clouds.view, linear);
             pass.bindTexture("NativeSampler", field, cache.getRepeat(FilterMode.LINEAR));
@@ -248,11 +250,11 @@ public final class WorldAtmosphere {
         glow.ensure(target);
         var cache = RenderSystem.getSamplerCache(); var linear = cache.getClampToEdge(FilterMode.LINEAR);
         var enc = RenderSystem.getDevice().createCommandEncoder();
-        try (var pass = enc.createRenderPass(() -> "MCVulkanRT highlight extraction", highlights.view, Optional.empty())) {
+        try (var timing=StageTiming.gl("post.highlights");var pass = enc.createRenderPass(() -> "MCVulkanRT highlight extraction", highlights.view, Optional.empty())) {
             pass.setPipeline(HIGHLIGHTS); pass.setUniform("AtmosphereFrame", uniform);
             pass.bindTexture("NativeSampler", target.getColorTextureView(), linear); pass.draw(3,1,0,0);
         }
-        try (var pass = enc.createRenderPass(() -> "MCVulkanRT highlight spread", glow.view, Optional.empty())) {
+        try (var timing=StageTiming.gl("post.spread");var pass = enc.createRenderPass(() -> "MCVulkanRT highlight spread", glow.view, Optional.empty())) {
             pass.setPipeline(SPREAD); pass.setUniform("AtmosphereFrame", uniform);
             pass.bindTexture("DepthSampler", target.getDepthTextureView(),cache.getClampToEdge(FilterMode.NEAREST));
             pass.bindTexture("NativeSampler", clouds.view,linear);
@@ -269,7 +271,7 @@ public final class WorldAtmosphere {
             finishedWorld.ensure(target);
             enc.copyTextureToTexture(target.getColorTexture(),finishedWorld.texture,0,0,0,0,0,target.width,target.height);
         }
-        try (var pass = enc.createRenderPass(() -> "MCVulkanRT lens response", target.getColorTextureView(), Optional.empty())) {
+        try (var timing=StageTiming.gl("post.lens");var pass = enc.createRenderPass(() -> "MCVulkanRT lens response", target.getColorTextureView(), Optional.empty())) {
             boolean localPrint = directPrint && bounceFrame!=null && SectionIrradiance.view()!=null;
             pass.setPipeline(localPrint ? LOCAL_PRINT : directPrint ? PRINT : LENS);
             if (directPrint) {
@@ -289,13 +291,13 @@ public final class WorldAtmosphere {
         if(RenderSettings.PHOTO_DETAIL.value()>0) {
             finishedWorld.ensure(target);
             enc.copyTextureToTexture(target.getColorTexture(),finishedWorld.texture,0,0,0,0,0,target.width,target.height);
-            try(var pass=enc.createRenderPass(()->"MCVulkanRT photographic detail",target.getColorTextureView(),Optional.empty())) {
+            try(var timing=StageTiming.gl("post.detail");var pass=enc.createRenderPass(()->"MCVulkanRT photographic detail",target.getColorTextureView(),Optional.empty())) {
                 pass.setPipeline(FINISH);pass.setUniform("AtmosphereFrame",uniform);pass.bindTexture("InSampler",finishedWorld.view,linear);
                 pass.draw(3,1,0,0);
             }
         } else if (!directPrint || inPlace) finishedWorld.close();
         var meter = PhotographicSensor.meter(target, directPrint);
-        PhotoOptics.draw(meter, CameraExposure.aperture(RenderSettings.PHOTO_APERTURE.value()));
+        try(var timing=StageTiming.gl("post.photoOptics")){PhotoOptics.draw(meter, CameraExposure.aperture(RenderSettings.PHOTO_APERTURE.value()));}
         PhotographicSensor.finish(target, meter);
         WorldFrameCapture.scene("13-world-final");
     }

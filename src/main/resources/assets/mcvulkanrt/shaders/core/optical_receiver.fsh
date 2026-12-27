@@ -8,8 +8,27 @@ layout(std140) uniform OpticalFrame { mat4 ViewFromClip; mat4 ViewRotation; mat4
 #moj_import <mcvulkanrt:receiver_plane.glsl>
 #ifdef CONTINUOUS_SHEET
 #moj_import <mcvulkanrt:lighting_evidence.glsl>
-#ifdef CUTOUT_WITNESSES
-#moj_import <mcvulkanrt:cutout_layers.glsl>
+#ifdef RECEIVER_IDENTITY
+uniform usampler2D ReceiverIdentitySampler;
+uniform sampler2D InSampler;
+uniform sampler2D SpecularSampler;
+uniform sampler2D IndirectSampler;
+uniform sampler2D PenumbraSampler;
+// The identity variant proves that the four *values* may be filtered, not
+// just the surface. Never filter packed records or partial validity bits.
+bool fullLight(vec4 value){
+    return value.a==1. && all(greaterThanEqual(value.rgb,vec3(0.))) && !any(isinf(value.rgb));
+}
+bool filterable(ivec2 tap,ivec2 grid){
+    if(!fullLight(texelFetch(InSampler,tap,0)))return false;
+    if(all(equal(textureSize(PenumbraSampler,0),grid))){
+        vec4 e=texelFetch(PenumbraSampler,tap,0);
+        if(!(abs(e.r)<=1. && e.g==0.))return false;
+    }
+    if(all(equal(textureSize(SpecularSampler,0),grid))&&!fullLight(texelFetch(SpecularSampler,tap,0)))return false;
+    if(all(equal(textureSize(IndirectSampler,0),grid))&&!fullLight(texelFetch(IndirectSampler,tap,0)))return false;
+    return true;
+}
 #endif
 
 // One witness rectangle for all display pixels of a bilinear quad and all
@@ -38,10 +57,8 @@ bool certifySheet(ivec2 base,vec4 a){
     float error=0.,minDepth=1.;
     for(int y=lo.y;y<=hi.y;++y)for(int x=lo.x;x<=hi.x;++x){
         ivec2 p=ivec2(x,y);
-#ifdef CUTOUT_WITNESSES
-        uint index=uint(y)*layerWidth+uint(x);
-        if(firstNode[index]!=0u||cutoutRasterFallback(index))return false;
-#endif
+        // The positive raster behind a partial layer remains its own surface.
+        // A negative cutout packet cannot witness or veto this certificate.
         float z=texelFetch(DepthSampler,p,0).r;
         if(!(z>0.&&z<=1.))return false;
         vec4 b=texelFetch(ReceiverMotionSampler,p,0);
@@ -51,8 +68,22 @@ bool certifySheet(ivec2 base,vec4 a){
         error=max(error,abs(dot(a.xyz,vec3(ndc,1.))-z));
         minDepth=min(minDepth,z);
     }
+#ifdef RECEIVER_IDENTITY
+    if(any(notEqual(textureSize(ReceiverIdentitySampler,0),grid))||any(notEqual(textureSize(InSampler,0),grid)))return false;
+    uvec2 owner=uvec2(0);
+#endif
     for(int i=0;i<4;++i){
-        vec4 b=i==0?a:opticalReceiverPlane(ReceiverDistanceSampler,base+ivec2(i&1,i>>1));
+        ivec2 tap=base+ivec2(i&1,i>>1);
+#ifdef RECEIVER_IDENTITY
+        // Ordinary static receivers group by instance and geometry, not
+        // triangle. Leave every handoff to the display's gain-aware vote.
+        uvec4 id=texelFetch(ReceiverIdentitySampler,tap,0);
+        if(id.w!=1u||any(equal(id.xyz,uvec3(0xffffffffu))))return false;
+        if(i==0)owner=id.xy;
+        else if(any(notEqual(owner,id.xy)))return false;
+        if(!filterable(tap,grid))return false;
+#endif
+        vec4 b=i==0?a:opticalReceiverPlane(ReceiverDistanceSampler,tap);
         if(!(b.w>0.&&b.w<=1.))return false;
         vec3 n=(vec4(b.xy,-1.,b.z)*ClipFromWorldVector).xyz;
         float m=length(n);

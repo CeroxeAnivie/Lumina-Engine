@@ -1,5 +1,7 @@
 package top.ceroxe.mcvulkanrt.bridge;
 
+import top.ceroxe.mcvulkanrt.diagnostics.StageTiming;
+
 import com.mojang.blaze3d.GpuFormat;
 import com.mojang.blaze3d.PrimitiveTopology;
 import com.mojang.blaze3d.opengl.GlTexture;
@@ -110,9 +112,13 @@ final class CutoutLayers {
         glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT|GL_SHADER_STORAGE_BARRIER_BIT);
         // An abandoned frame may be followed by a non-participating pass.
         // Do not forget its records until they have actually been cleared.
-        if(spillDirty)glClearNamedBufferData(spill.id(),GL_R32UI,GL_RED_INTEGER,GL_UNSIGNED_INT,(java.nio.ByteBuffer)null);
-        glClearNamedBufferData(heads.id(),GL_R32UI,GL_RED_INTEGER,GL_UNSIGNED_INT,(java.nio.ByteBuffer)null);
-        glNamedBufferSubData(heads.id(),0,size);
+        if(spillDirty)try(var span=StageTiming.gl("cutout.clearSpill")){
+            glClearNamedBufferData(spill.id(),GL_R32UI,GL_RED_INTEGER,GL_UNSIGNED_INT,(java.nio.ByteBuffer)null);
+        }
+        try(var span=StageTiming.gl("cutout.clearHeads")){
+            glClearNamedBufferData(heads.id(),GL_R32UI,GL_RED_INTEGER,GL_UNSIGNED_INT,(java.nio.ByteBuffer)null);
+            glNamedBufferSubData(heads.id(),0,size);
+        }
         bind();writing=spillDirty=true;
         trace("writing",target,depth);
     }
@@ -120,8 +126,10 @@ final class CutoutLayers {
     // renderGroup submits SOLID before CUTOUT in the same render pass. Never
     // sample its live attachment while full-coverage fragments still write it.
     static void bindSolidDepth(RenderPass pass){
-        glCopyImageSubData(depthSource.glId(),GL_TEXTURE_2D,0,0,0,0,
-                ((GlTexture)solidDepth).glId(),GL_TEXTURE_2D,0,0,0,0,size[0],size[1],1);
+        try(var span=StageTiming.gl("cutout.snapshotSolidDepth")){
+            glCopyImageSubData(depthSource.glId(),GL_TEXTURE_2D,0,0,0,0,
+                    ((GlTexture)solidDepth).glId(),GL_TEXTURE_2D,0,0,0,0,size[0],size[1],1);
+        }
         pass.bindTexture("DepthSampler",solidView,RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
     }
     private static void releaseDepth(){
@@ -158,9 +166,6 @@ final class CutoutLayers {
         try{pass.draw(layers?6*tiles:3,1,0,0);}
         finally{release();}
     }
-    // Coarse certificate producer only inspects the immutable coverage. Its
-    // render target is the lighting grid, not the native cutout tile grid.
-    static void drawReceiverWitnesses(RenderPass pass){draw(pass,false);}
     // Lighting can read witnesses in other pixels (including outside an active
     // tile). Keep the opaque depth and motion immutable until all lamps resolve.
     static void publishOwners(com.mojang.blaze3d.systems.CommandEncoder encoder,GpuTextureView depth){
@@ -177,7 +182,7 @@ final class CutoutLayers {
                 .withColorAttachment(TerrainDiffuseReceiver.current()).withColorAttachment(TerrainDiffuseReceiver.motion()).withDepthAttachment(depth);
         try(var pass=encoder.createRenderPass(descriptor.withRenderArea(new RenderPass.RenderArea(0,0,size[0],size[1])))){
             pass.setPipeline(owners);
-            draw(pass,true);
+            try(var span=StageTiming.gl("cutout.publishOwners")){draw(pass,true);}
         }
         pending=spillDirty=false;
     }
@@ -204,7 +209,7 @@ final class CutoutLayers {
             pass.bindTexture("DepthSampler",target.getDepthTextureView(),nearest);
             pass.bindTexture("ReceiverMaterialSampler",TerrainDiffuseReceiver.current(),nearest);
             pass.bindTexture("ReceiverMotionSampler",TerrainDiffuseReceiver.motion(),nearest);
-            draw(pass,true);
+            try(var span=StageTiming.gl("cutout.recoveryDraw")){draw(pass,true);}
         }
         pending=spillDirty=false;
     }

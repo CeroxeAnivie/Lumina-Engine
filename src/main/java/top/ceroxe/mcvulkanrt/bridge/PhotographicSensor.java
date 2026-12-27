@@ -1,5 +1,7 @@
 package top.ceroxe.mcvulkanrt.bridge;
 
+import top.ceroxe.mcvulkanrt.diagnostics.StageTiming;
+
 import com.mojang.blaze3d.GpuFormat;
 import com.mojang.blaze3d.PrimitiveTopology;
 import com.mojang.blaze3d.buffers.GpuBuffer;
@@ -80,7 +82,7 @@ final class PhotographicSensor {
         }
         slot^=1;
         for(var meter:meters) meter.ensure(2,1,GpuFormat.RGBA32_FLOAT,false);
-        try(var pass=encoder.createRenderPass(()->"MCVulkanRT camera metering",meters[slot].view,Optional.empty())) {
+        try(var timing=StageTiming.gl("sensor.meter");var pass=encoder.createRenderPass(()->"MCVulkanRT camera metering",meters[slot].view,Optional.empty())) {
             pass.setPipeline(METER); pass.setUniform("SensorFrame",meterFrame);
             bind(pass,"InSampler",target.getColorTextureView()); bind(pass,"HistorySampler",meters[1-slot].view); pass.draw(3,1,0,0);
         }
@@ -95,11 +97,11 @@ final class PhotographicSensor {
             snapshot.close();
             for(var sum:sums) sum.ensure(width,height,HALF,false);
             photograph.ensure(width,height,HALF,false);
-            try(var pass=encoder.createRenderPass(()->"MCVulkanRT shutter integration",sums[slot].view,Optional.empty())) {
+            try(var timing=StageTiming.gl("sensor.integrate");var pass=encoder.createRenderPass(()->"MCVulkanRT shutter integration",sums[slot].view,Optional.empty())) {
                 pass.setPipeline(INTEGRATE); bind(pass,"InSampler",source); bind(pass,"NativeSampler",meter);
                 bind(pass,"HistorySampler",sums[1-slot].view); pass.draw(3,1,0,0);
             }
-            try(var pass=encoder.createRenderPass(()->"MCVulkanRT shutter release",photograph.view,Optional.empty())) {
+            try(var timing=StageTiming.gl("sensor.latch");var pass=encoder.createRenderPass(()->"MCVulkanRT shutter release",photograph.view,Optional.empty())) {
                 pass.setPipeline(LATCH); bind(pass,"InSampler",sums[slot].view); bind(pass,"NativeSampler",meter); pass.draw(3,1,0,0);
             }
             source=sums[slot].view; previous=photograph.view;
@@ -112,12 +114,12 @@ final class PhotographicSensor {
         var columnView=meter;
         if(PHOTO_RECORDING.value()>=3) {
             columns.ensure(Math.min(width,960),1,HALF,false);columnView=columns.view;
-            try(var pass=encoder.createRenderPass(()->"MCVulkanRT sensor column charge",columnView,Optional.empty())) {
+            try(var timing=StageTiming.gl("sensor.columns");var pass=encoder.createRenderPass(()->"MCVulkanRT sensor column charge",columnView,Optional.empty())) {
                 pass.setPipeline(COLUMNS);pass.setUniform("SensorFrame",frame);
                 bind(pass,"InSampler",source);bind(pass,"NativeSampler",meter);bind(pass,"HistorySampler",previous);pass.draw(3,1,0,0);
             }
         } else columns.close();
-        try(var pass=encoder.createRenderPass(()->"MCVulkanRT photographic response",target.getColorTextureView(),Optional.empty())) {
+        try(var timing=StageTiming.gl("sensor.response");var pass=encoder.createRenderPass(()->"MCVulkanRT photographic response",target.getColorTextureView(),Optional.empty())) {
             pass.setPipeline(FINISH); pass.setUniform("SensorFrame",frame); bind(pass,"InSampler",source);
             bind(pass,"NativeSampler",meter); bind(pass,"HistorySampler",previous); bind(pass,"SceneSampler",columnView);
             // The existing depth slot is free in this pass. Style 7 is the only branch that samples it.

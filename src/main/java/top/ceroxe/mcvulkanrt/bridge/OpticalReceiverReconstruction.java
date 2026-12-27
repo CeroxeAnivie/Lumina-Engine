@@ -21,15 +21,20 @@ import org.joml.Matrix4d;
 /** Projects RT receiver distances into planes used to reject cross-surface optical upsampling. */
 final class OpticalReceiverReconstruction implements AutoCloseable {
     static final RenderPipeline RECEIVER=receiver(false,false);
-    static final RenderPipeline CONTINUOUS=receiver(true,false),CONTINUOUS_CUTOUT=receiver(true,true);
-    private static RenderPipeline receiver(boolean continuous,boolean cutout){
-        var builder=pass("optical_receiver"+(cutout?"_cutout":continuous?"_continuous":""),
+    static final RenderPipeline CONTINUOUS=receiver(true,false),CONTINUOUS_IDENTITY=receiver(true,true);
+    private static RenderPipeline receiver(boolean continuous,boolean identity){
+        var builder=pass("optical_receiver"+(identity?"_identity":continuous?"_continuous":""),
                 "optical_receiver",GpuFormat.RGBA32_FLOAT);
         if(continuous)builder.withShaderDefine("CONTINUOUS_SHEET");
-        if(cutout)builder.withShaderDefine("CUTOUT_WITNESSES");
-        return builder.withBindGroupLayout(BindGroupLayout.builder().withSampler("ReceiverDistanceSampler")
+        var bindings=BindGroupLayout.builder().withSampler("ReceiverDistanceSampler")
                 .withSampler("ReceiverMotionSampler").withSampler("DepthSampler")
-                .withUniform("OpticalFrame",UniformType.UNIFORM_BUFFER).build()).build();
+                .withUniform("OpticalFrame",UniformType.UNIFORM_BUFFER);
+        if(identity){
+            builder.withShaderDefine("RECEIVER_IDENTITY");
+            bindings.withSampler("ReceiverIdentitySampler").withSampler("InSampler").withSampler("PenumbraSampler")
+                    .withSampler("SpecularSampler").withSampler("IndirectSampler");
+        }
+        return builder.withBindGroupLayout(bindings.build()).build();
     }
     private static final int FRAME_BYTES=224;
     private final ByteBuffer frame = ByteBuffer.allocateDirect(FRAME_BYTES+16+256*4).order(ByteOrder.nativeOrder());

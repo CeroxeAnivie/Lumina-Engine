@@ -25,33 +25,12 @@ vec3 translateReceiver(vec3 p,vec2 displacement){
     clip+=ClipFromWorldVector*vec4(displacement.x,0.,displacement.y,0.)*(ViewFromClip*clip).w;
     return clip.w>0. && finite4(clip)?clip.xyz/clip.w:vec3(0.);
 }
-#if defined(CUTOUT_LAYERS) && !defined(INLINE_RECEIVER_PLANE)
-// Only cache immutable geometry, not the result of testing one layer against it.
-// The key check also covers moving layers with different rest coordinates.
-ivec2 layerPlaneKeys[4];
-vec4 layerPlaneValues[4];
-uint layerPlaneValid=0u;
-// Nearby strict layer walks often visit the same raster witness. Share its
-// inputs only; the plane, coverage, and depth-order tests are per layer.
-ivec2 rasterWitnessKeys[4];
-float rasterWitnessDepths[4];
-vec4 rasterWitnessPackets[4];
-uint rasterWitnessValid=0u;
-#endif
 vec4 loadReceiverPlane(ivec2 p){
 #ifdef INLINE_RECEIVER_PLANE
     return opticalReceiverPlane(ReceiverDistanceSampler,p);
 #else
-#ifdef CUTOUT_LAYERS
-    int slot=(p.x&1)+2*(p.y&1);
-    uint bit=1u<<uint(slot);
-    if((layerPlaneValid&bit)!=0u&&all(equal(layerPlaneKeys[slot],p)))return layerPlaneValues[slot];
-#endif
     vec4 plane=texelFetch(ReceiverPlaneSampler,p,0);
     plane.w=abs(plane.w); // sign is an optional coarse-quad proof, not a depth sign
-#ifdef CUTOUT_LAYERS
-    layerPlaneKeys[slot]=p;layerPlaneValues[slot]=plane;layerPlaneValid|=bit;
-#endif
     return plane;
 #endif
 }
@@ -95,22 +74,12 @@ float witness(SurfaceDescriptor s,vec4 plane,vec2 pixel,vec3 visible,vec4 packet
 }
 float rasterWitness(SurfaceDescriptor s,vec4 plane,ivec2 p,vec3 endpoint,vec2 pixel,bool visibilityOnly){
     vec2 ndc=(vec2(p)+.5)*pixel-1.;
-    float solid;vec4 rasterPacket=vec4(0.);
-#if defined(CUTOUT_LAYERS) && !defined(INLINE_RECEIVER_PLANE) && !defined(RASTER_FILL)
-    int slot=(p.x&1)+2*(p.y&1);
-    uint bit=1u<<uint(slot);
-    if((rasterWitnessValid&bit)!=0u&&all(equal(rasterWitnessKeys[slot],p))){
-        solid=rasterWitnessDepths[slot];rasterPacket=rasterWitnessPackets[slot];
-    }else{
-#endif
-        solid=texelFetch(DepthSampler,p,0).r;
-        if(solid>0.)rasterPacket=texelFetch(ReceiverMotionSampler,p,0);
-#if defined(CUTOUT_LAYERS) && !defined(INLINE_RECEIVER_PLANE) && !defined(RASTER_FILL)
-        rasterWitnessKeys[slot]=p;rasterWitnessDepths[slot]=solid;rasterWitnessPackets[slot]=rasterPacket;rasterWitnessValid|=bit;
-    }
-#endif
-    float support=solid>0.?witness(s,plane,pixel,vec3(ndc,solid),rasterPacket,1.,endpoint,visibilityOnly):0.;
+    float solid=texelFetch(DepthSampler,p,0).r;
+    float support=solid>0.?witness(s,plane,pixel,vec3(ndc,solid),texelFetch(ReceiverMotionSampler,p,0),1.,endpoint,visibilityOnly):0.;
 #if defined(CUTOUT_LAYERS) || defined(CUTOUT_WITNESSES)
+    // Only ALPHA_CUTOUT enqueues nodes (negative packet.y). A positive
+    // receiver cannot gain or lose a witness through that list, even on spill.
+    if(s.packet.y>0.)return support;
     // Only immutable layer links are inspected. Never read the owner being
     // published by a neighbouring invocation, nor an unbounded overflow list.
     uint address=uint(p.y)*layerWidth+uint(p.x);
@@ -125,6 +94,11 @@ float rasterWitness(SurfaceDescriptor s,vec4 plane,ivec2 p,vec3 endpoint,vec2 pi
     float expected=dot(plane.xyz,vec3(ndc,1.));
     float pad=max(1.e-8,dot(abs(plane.xy),pixel)/128.);
     float lower=(expected-pad)/(1.+2.e-4);
+    float upper=(expected+pad)/(1.-2.e-4);
+    // A residual wind shift may change projected depth. Only a stationary
+    // sheet in the native pose can be rejected by the upper depth bound.
+    bool fixedPlane=encodedSheet(s.packet.rg);
+    if(fixedPlane&&solid>=upper)return support;
     uint previous=0xffffffffu;
     for(uint i=0u;i<count && cursor!=0u;i++){
         if(cursor>uint(fragments.length()))return 0.;
@@ -134,7 +108,7 @@ float rasterWitness(SurfaceDescriptor s,vec4 plane,ivec2 p,vec3 endpoint,vec2 pi
         if(!(z>solid)||z<lower)return support;
         // Match the compositor's deterministic coplanar winner. A discarded
         // duplicate is neither another witness nor a competing surface.
-        if(node.depth==previous)continue;
+        if((fixedPlane&&z>upper)||node.depth==previous)continue;
         previous=node.depth;
         vec4 packet=vec4(unpackHalf2x16(node.geometry),unpackHalf2x16(node.light));
         float w=witness(s,plane,pixel,vec3(ndc,z),packet,unpackUnorm4x8(node.colour).a,endpoint,visibilityOnly);
@@ -162,16 +136,22 @@ float continuousSupport(SurfaceDescriptor s,vec4 plane,vec2 tapNdc,ivec2 screen,
     if(remaining.x+remaining.y>16)return 0.;
     vec2 stride=1./max(abs(delta),vec2(1.e-8)),next=.5*stride;
     support=min(support,s.coverage);
-    for(int i=0;i<16 && any(notEqual(p,target));i++){
+    // A corner visits the two side pixels and the diagonal. Emit one
+    // witness per iteration, not three independent copies of the layer walk.
+    int corner=0;
+    for(int i=0;i<24 && any(notEqual(p,target));i++){
         bool x=p.x!=target.x && (p.y==target.y||next.x<=next.y);
         bool y=p.y!=target.y && (p.x==target.x||next.y<=next.x);
-        if(x&&y){
-            support=min(support,rasterWitness(s,plane,p+ivec2(direction.x,0),vec3(0.),pixel,visibilityOnly));
-            support=min(support,rasterWitness(s,plane,p+ivec2(0,direction.y),vec3(0.),pixel,visibilityOnly));
+        ivec2 visit;
+        if(x&&y&&corner<2){
+            visit=p+(corner==0?ivec2(direction.x,0):ivec2(0,direction.y));
+            ++corner;
+        }else{
+            p+=direction*ivec2(x,y);next+=stride*vec2(x,y);
+            visit=p;corner=0;
         }
-        p+=direction*ivec2(x,y);next+=stride*vec2(x,y);
-        vec3 endpoint=all(equal(p,target))?vec3(tapNdc,plane.w):vec3(0.);
-        support=min(support,rasterWitness(s,plane,p,endpoint,pixel,visibilityOnly));
+        vec3 endpoint=all(equal(visit,target))?vec3(tapNdc,plane.w):vec3(0.);
+        support=min(support,rasterWitness(s,plane,visit,endpoint,pixel,visibilityOnly));
         if(!(support>0.))return 0.;
     }
     return support;

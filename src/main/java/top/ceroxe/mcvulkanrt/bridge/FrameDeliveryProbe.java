@@ -74,9 +74,12 @@ public final class FrameDeliveryProbe {
         try {
             boolean fg = FrameGenerationInputs.ready(width, height);
             long started = ComponentTiming.start();
-            int result = deliverFrame(texture, vsync, fg ? FrameGenerationInputs.depth() : 0,
+            int result;
+            try(var timing=top.ceroxe.mcvulkanrt.diagnostics.StageTiming.render("display.dxgiInclusive")){
+            result = deliverFrame(texture, vsync, fg ? FrameGenerationInputs.depth() : 0,
                     fg ? FrameGenerationInputs.motion() : 0, fg ? FrameGenerationInputs.hudless() : 0,
                     fg ? FrameGenerationInputs.constants() : null);
+            }
             ComponentTiming.end("frameDelivery.present", started);
             openGlVisible = false;
             presentation.record(result, System.nanoTime());
@@ -111,8 +114,10 @@ public final class FrameDeliveryProbe {
         if (!available()) return;
         try {
             if (bridge == 0) {
-                Library.load();
-                bridge = open(hwnd, width, height, runtime.sdk().toString());
+                try(var timing=top.ceroxe.mcvulkanrt.diagnostics.StageTiming.render("display.loadBridge")){Library.load();}
+                try(var timing=top.ceroxe.mcvulkanrt.diagnostics.StageTiming.render("display.openBridge")){
+                    bridge = open(hwnd, width, height, runtime.sdk().toString());
+                }
                 current = this;
                 this.width = requestedWidth = width;
                 this.height = requestedHeight = height;

@@ -6,6 +6,7 @@ import jdk.jfr.Name;
 import jdk.jfr.StackTrace;
 import jdk.jfr.Timespan;
 import top.ceroxe.mcvulkanrt.diagnostics.ComponentTiming;
+import top.ceroxe.mcvulkanrt.diagnostics.StageTiming;
 
 /** One measured DXGI delivery, correlated with the base frame on the monotonic JVM clock. */
 @Name("mcvulkanrt.FrameDeliveryTiming")
@@ -14,17 +15,18 @@ final class FrameDeliveryTiming extends Event {
     static final int FIELD_COUNT = 12;
     private static final EventType TYPE = EventType.getEventType(FrameDeliveryTiming.class);
 
-    long cpuStart, deliveryFrame;
+    long cpuStart, deliveryFrame, frame, camera, sequence;
     int modeChange;
     boolean historyReset;
     @Timespan(Timespan.NANOSECONDS) long drainNs, optionsNs, constantsNs, slotNs, inputFenceNs;
     @Timespan(Timespan.NANOSECONDS) long glCopyNs, d3dSubmitNs, presentNs, stateNs;
 
     static boolean isRecording() {
-        return ComponentTiming.ENABLED && ComponentTiming.windowActive() && TYPE.isEnabled();
+        return (StageTiming.ENABLED || ComponentTiming.ENABLED && ComponentTiming.windowActive()) && TYPE.isEnabled();
     }
 
     FrameDeliveryTiming() {
+        frame=StageTiming.frame();camera=StageTiming.camera();sequence=StageTiming.sequence();
         cpuStart = System.nanoTime();
         begin();
     }

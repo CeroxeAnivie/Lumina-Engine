@@ -16,6 +16,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import top.ceroxe.mcvulkanrt.bridge.FrameDeliveryProbe;
 import top.ceroxe.mcvulkanrt.bridge.FrameGenerationInputs;
+import top.ceroxe.mcvulkanrt.diagnostics.StageTiming;
 
 @Mixin(GlSurface.class)
 abstract class FrameDeliveryMixin {
@@ -29,6 +30,7 @@ abstract class FrameDeliveryMixin {
     @Unique private CommandEncoderBackend mcvulkanrt$encoder;
     @Unique private boolean mcvulkanrt$vsync;
     @Unique private boolean mcvulkanrt$sizeMismatch;
+    @Unique private StageTiming.Span mcvulkanrt$swap;
 
     @Inject(method = "configure", at = @At("RETURN"))
     private void capturePresentMode(GpuSurface.Configuration configuration, CallbackInfo ci) {
@@ -59,17 +61,29 @@ abstract class FrameDeliveryMixin {
         mcvulkanrt$color = null;
         mcvulkanrt$encoder = null;
         if (!top.ceroxe.mcvulkanrt.bridge.TerrainBridge.allowDisplay()) {
+            try(var timing=StageTiming.render("diagnostic.pollGl")){StageTiming.afterFrame();}
             ci.cancel();
             return;
         }
-        if (color == null) return;
+        if (color == null) {
+            if(StageTiming.ENABLED)mcvulkanrt$swap=StageTiming.render("display.vanillaSwap");
+            return;
+        }
         GlStateManager._disableScissorTest();
-        if (FrameDeliveryProbe.available() && mcvulkanrt$delivery.present(color.glId(), swapchainWidth, swapchainHeight, mcvulkanrt$vsync)) ci.cancel();
-        else blitFromTexture(encoder, color);
+        if (FrameDeliveryProbe.available() && mcvulkanrt$delivery.present(color.glId(), swapchainWidth, swapchainHeight, mcvulkanrt$vsync)) {
+            try(var timing=StageTiming.render("diagnostic.pollGl")){StageTiming.afterFrame();}
+            ci.cancel();
+        }
+        else {
+            try(var timing=StageTiming.gl("display.fallbackBlit")){blitFromTexture(encoder, color);}
+            if(StageTiming.ENABLED)mcvulkanrt$swap=StageTiming.render("display.fallbackSwap");
+        }
     }
 
     @Inject(method = "present", at = @At("RETURN"))
     private void afterVanillaSwap(CallbackInfo ci) {
+        if(mcvulkanrt$swap!=null){mcvulkanrt$swap.close();mcvulkanrt$swap=null;}
+        try(var timing=StageTiming.render("diagnostic.pollGl")){StageTiming.afterFrame();}
         if (!FrameDeliveryProbe.available()) {
             if (mcvulkanrt$delivery != null) mcvulkanrt$delivery.pauseAfterOpenGlPresent();
             return;
@@ -84,6 +98,7 @@ abstract class FrameDeliveryMixin {
 
     @Inject(method = "close", at = @At("HEAD"))
     private void closeDelivery(CallbackInfo ci) {
+        StageTiming.closeGl();
         if (mcvulkanrt$delivery != null) mcvulkanrt$delivery.close();
         FrameGenerationInputs.release();
     }

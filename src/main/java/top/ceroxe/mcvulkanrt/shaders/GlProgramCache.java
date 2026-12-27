@@ -11,6 +11,7 @@ import org.lwjgl.system.MemoryUtil;
 import static org.lwjgl.opengl.GL41C.*;
 import top.ceroxe.mcvulkanrt.MCVulkanRTClient;
 import top.ceroxe.mcvulkanrt.RuntimeCache;
+import top.ceroxe.mcvulkanrt.diagnostics.StageTiming;
 
 /** Device-local artifacts only. All filesystem and driver calls run on the GL worker. */
 final class GlProgramCache {
@@ -40,18 +41,27 @@ final class GlProgramCache {
         try{
             long size=Files.size(entry);
             if(size<=36||size>LIMIT+36)throw new IOException("Invalid program size");
-            byte[] bytes=Files.readAllBytes(entry);
+            byte[] bytes;
+            try(var span=StageTiming.cpu("cache.diskRead",0,0)){
+                bytes=Files.readAllBytes(entry);
+                if(span!=null)span.units(bytes.length);
+            }
             if(bytes.length!=size)throw new IOException("Truncated program");
             // Authenticate the entry identity and format as well as the payload.
-            byte[] checksum=checksum(entry,bytes);
+            byte[] checksum;
+            try(var span=StageTiming.cpu("cache.checksum",0,0)){checksum=checksum(entry,bytes);}
             if(!java.util.Arrays.equals(bytes,0,32,checksum,0,32))throw new IOException("Invalid program checksum");
             var binary=MemoryUtil.memAlloc(bytes.length-36);
             int program=0;
             try{
                 binary.put(bytes,36,binary.capacity()).flip();
                 program=glCreateProgram();
-                glProgramBinary(program,ByteBuffer.wrap(bytes).getInt(32),binary);
-                if(glGetError()!=GL_NO_ERROR||glGetProgrami(program,GL_LINK_STATUS)==0)throw new IOException("Driver rejected binary");
+                try(var span=StageTiming.cpu("cache.driverLoad",0,0)){
+                    glProgramBinary(program,ByteBuffer.wrap(bytes).getInt(32),binary);
+                }
+                try(var span=StageTiming.cpu("cache.driverValidate",0,0)){
+                    if(glGetError()!=GL_NO_ERROR||glGetProgrami(program,GL_LINK_STATUS)==0)throw new IOException("Driver rejected binary");
+                }
                 int id=program;program=0;hits++;return id;
             }finally{if(program!=0)glDeleteProgram(program);MemoryUtil.memFree(binary);}
         }catch(IOException e){rejected++;return 0;}
@@ -67,12 +77,14 @@ final class GlProgramCache {
         if(size<=0||size>LIMIT)return;
         var binary=MemoryUtil.memAlloc(size);
         try{
-            int[] length={0},format={0};glGetProgramBinary(program,length,format,binary);
+            int[] length={0},format={0};
+            try(var span=StageTiming.cpu("cache.driverExport",0,0)){glGetProgramBinary(program,length,format,binary);}
             if(length[0]!=size||glGetError()!=GL_NO_ERROR)return;
             byte[] data=new byte[36+size];ByteBuffer.wrap(data).position(32).putInt(format[0]).put(binary);
             System.arraycopy(checksum(entry,data),0,data,0,32);
             Path temp=Files.createTempFile(directory,"program-",".part");
-            try{
+            try(var span=StageTiming.cpu("cache.diskWrite",0,0)){
+                if(span!=null)span.units(data.length);
                 Files.write(temp,data);
                 Files.move(temp,entry,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
                 stored++;
