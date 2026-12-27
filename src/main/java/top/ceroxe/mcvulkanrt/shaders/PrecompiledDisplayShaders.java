@@ -91,25 +91,25 @@ public final class PrecompiledDisplayShaders {
         public boolean supported() { return rejection == null; }
     }
 
-    private static GLCapabilities cutoutContext;
-    private static CutoutSupport cutoutSupport;
+    private static final ThreadLocal<CutoutSupport> SHARED_SUPPORT = new ThreadLocal<>();
 
-    public static synchronized CutoutSupport cutoutSupport(GLCapabilities caps) {
-        if (caps == cutoutContext) return cutoutSupport;
+    public static CutoutSupport cutoutSupport(GLCapabilities caps) {
+        var cached=SHARED_SUPPORT.get();
+        if(cached!=null)return cached;
         boolean spirv = caps.OpenGL46 || caps.GL_ARB_gl_spirv;
         boolean interlock = spirv && hasSpirvInterlock(caps);
         String version = glGetString(GL_SHADING_LANGUAGE_VERSION);
         String rejection = null;
         if (!spirv) rejection = "missing OpenGL SPIR-V for layer consumers";
         else if (!caps.GL_ARB_fragment_shader_interlock) rejection = "missing GL_ARB_fragment_shader_interlock";
-        else if (!interlock && (version == null || !version.matches("(?:4\\.[5-9]|[5-9]\\.).*"))) {
+        else if (!interlock && !AsyncGlPrograms.running() && (version == null || !version.matches("(?:4\\.[5-9]|[5-9]\\.).*"))) {
             // A requested 3.3 context can report GLSL 3.30 yet accept newer shaders.
             // Ask the driver about the real module, not a synthetic version-only shader.
             rejection = probeInterlockGlsl();
         }
-        cutoutSupport = new CutoutSupport(interlock, version, rejection);
-        cutoutContext = caps;
-        return cutoutSupport;
+        var result=new CutoutSupport(interlock,version,rejection);
+        if(AsyncGlPrograms.running())SHARED_SUPPORT.set(result);
+        return result;
     }
 
     private static String probeInterlockGlsl() {
@@ -131,19 +131,24 @@ public final class PrecompiledDisplayShaders {
     }
 
     public static GlShaderModule loadOpenGl(Identifier id, ShaderType type, ShaderDefines defines) {
+        String stage = type == ShaderType.VERTEX ? "vsh" : "fsh";
+        String name = id.getPath().substring("core/".length());
+        return loadStage(id,type,DisplayShaderLayout.resource("gl",name,stage,defines.values(),defines.flags()));
+    }
+
+    static GlShaderModule loadStage(Identifier id,ShaderType type,String resource) {
+        AsyncGlPrograms.checkCompilerThread();
         var capabilities = GL.getCapabilities();
         if (!capabilities.OpenGL46 && !capabilities.GL_ARB_gl_spirv) {
             throw new UnsupportedOperationException("Packaged Minecraft render shaders require OpenGL SPIR-V support");
         }
-        String stage = type == ShaderType.VERTEX ? "vsh" : "fsh";
-        String name = id.getPath().substring("core/".length());
         // A program cannot mix SPIR-V and GLSL stages. Select by producer variant,
         // not by the fragment-only OpExtension or the shared resolve flags alone.
-        boolean producer = name.equals("terrain_diffuse_receiver") && defines.flags().contains("CUTOUT_LAYERS");
+        boolean producer = resource.contains("/terrain_diffuse_receiver.") && resource.contains(".cutout_layers-flag.");
         var support = producer ? cutoutSupport(capabilities) : null;
         if (producer && !support.supported()) throw new UnsupportedOperationException(support.rejection());
         boolean translate = producer && !support.spirvInterlock();
-        byte[] bytes = read(DisplayShaderLayout.resource("gl", name, stage, defines.values(), defines.flags()));
+        byte[] bytes = read(resource);
         int shader = glCreateShader(type == ShaderType.VERTEX ? GL_VERTEX_SHADER : GL_FRAGMENT_SHADER);
         try {
             ByteBuffer binary = MemoryUtil.memAlloc(bytes.length).put(bytes).flip();
@@ -160,7 +165,7 @@ public final class PrecompiledDisplayShaders {
                 MemoryUtil.memFree(binary);
             }
             if (glGetShaderi(shader, GL_COMPILE_STATUS) == 0) {
-                throw new IllegalStateException("GPU rejected packaged shader " + id + " (" + stage
+                throw new IllegalStateException("GPU rejected packaged shader " + id + " (" + resource
                         + (translate ? ", interlock GLSL" : ", SPIR-V") + "): " + glGetShaderInfoLog(shader));
             }
             return new GlShaderModule(shader, id, type);
@@ -228,6 +233,12 @@ public final class PrecompiledDisplayShaders {
     }
 
     public static int loadComputeProgram(String name) {
+        if(AsyncGlPrograms.running())return AsyncGlPrograms.compute(name);
+        return compileCompute(name,null);
+    }
+
+    static int compileCompute(String name,GlProgramCache cache) {
+        AsyncGlPrograms.checkCompilerThread();
         var capabilities = GL.getCapabilities();
         if (!capabilities.OpenGL46 && !capabilities.GL_ARB_gl_spirv) {
             throw new UnsupportedOperationException("Packaged compute shaders require OpenGL SPIR-V support");
@@ -245,6 +256,7 @@ public final class PrecompiledDisplayShaders {
                 throw new IllegalStateException("GPU rejected packaged compute shader: " + name + ": " + glGetShaderInfoLog(shader));
             }
             program = glCreateProgram();
+            if(cache!=null)cache.prepare(program);
             glAttachShader(program, shader);
             glLinkProgram(program);
             if (glGetProgrami(program, GL_LINK_STATUS) == 0) {
@@ -268,7 +280,7 @@ public final class PrecompiledDisplayShaders {
         }
     }
 
-    private static byte[] read(String resource) {
+    static byte[] read(String resource) {
         String path = "/" + resource;
         try (var input = PrecompiledDisplayShaders.class.getResourceAsStream(path)) {
             if (input == null) throw new IOException("Missing packaged SPIR-V: " + path);

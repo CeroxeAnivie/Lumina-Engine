@@ -23,7 +23,7 @@ abstract class TerrainDiffuseReceiverMixin {
     @WrapOperation(method="renderGroup", at=@At(value="INVOKE", target="Lcom/mojang/blaze3d/systems/CommandEncoder;createRenderPass(Ljava/util/function/Supplier;Lcom/mojang/blaze3d/textures/GpuTextureView;Ljava/util/Optional;Lcom/mojang/blaze3d/textures/GpuTextureView;Ljava/util/OptionalDouble;)Lcom/mojang/blaze3d/systems/RenderPass;"))
     private RenderPass opaqueAttachment(CommandEncoder encoder, Supplier<String> label, GpuTextureView color, Optional<Vector4fc> clear,
             GpuTextureView depth, OptionalDouble clearDepth, Operation<RenderPass> draw, @Local(argsOnly=true) ChunkSectionLayerGroup group) {
-        if (group == ChunkSectionLayerGroup.OPAQUE) {
+        if (group == ChunkSectionLayerGroup.OPAQUE && top.ceroxe.mcvulkanrt.shaders.AsyncGlPrograms.ready()) {
             TerrainDiffuseReceiver.prepareDetail(encoder, color);
             if (TerrainDiffuseReceiver.needsMineralReceiver() || WorldAtmosphere.wantsTerrainAlbedo() || top.ceroxe.mcvulkanrt.bridge.TerrainBridge.writesDiffuseReceiver()
                     || top.ceroxe.mcvulkanrt.bridge.TerrainBridge.capturesVisibleSurface())
@@ -35,6 +35,7 @@ abstract class TerrainDiffuseReceiverMixin {
 
     @WrapOperation(method="renderGroup", at=@At(value="INVOKE", target="Lcom/mojang/blaze3d/systems/RenderPass;setPipeline(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)V"))
     private void receiverPipeline(RenderPass pass, RenderPipeline pipeline, Operation<Void> bind) {
+        if(!top.ceroxe.mcvulkanrt.shaders.AsyncGlPrograms.ready()){bind.call(pass,pipeline);return;}
         var selected=TerrainDiffuseReceiver.pipeline(pipeline);bind.call(pass,selected);TerrainDiffuseReceiver.bindDetail(pass,selected);
     }
 }

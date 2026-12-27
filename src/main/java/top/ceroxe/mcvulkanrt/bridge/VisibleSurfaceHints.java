@@ -175,7 +175,7 @@ public final class VisibleSurfaceHints implements AutoCloseable {
     }
     @Override public void close(){
         closeImports();generation=0;
-        if(program!=0)glDeleteProgram(program);
+        if(program!=0&&!top.ceroxe.mcvulkanrt.shaders.AsyncGlPrograms.owns(program))glDeleteProgram(program);
         if(nearest!=0)glDeleteSamplers(nearest);
         program=nearest=0;unavailable=checked=false;
     }

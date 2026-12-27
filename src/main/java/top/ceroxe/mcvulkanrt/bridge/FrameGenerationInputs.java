@@ -122,7 +122,7 @@ public final class FrameGenerationInputs {
     static float[] constants() { return frameConstants; }
 
     public static void release() {
-        if (program != 0) glDeleteProgram(program);
+        if (program != 0 && !top.ceroxe.mcvulkanrt.shaders.AsyncGlPrograms.owns(program)) glDeleteProgram(program);
         if (depth != 0) glDeleteTextures(depth);
         if (motion != 0) glDeleteTextures(motion);
         if (hudless != 0) glDeleteTextures(hudless);

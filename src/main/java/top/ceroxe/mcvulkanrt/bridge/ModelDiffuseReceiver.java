@@ -50,7 +50,7 @@ public final class ModelDiffuseReceiver {
     static RenderPipeline variant(RenderPipeline source){return variants.get(source);}
 
     public static void bind(RenderPass pass,RenderPipeline source,OutputTarget target,java.util.List<net.minecraft.client.renderer.rendertype.PreparedRenderType.Texture> textures){
-        var selected=FeatureGeometry.worldFrame()
+        var selected=FeatureGeometry.worldFrame() && top.ceroxe.mcvulkanrt.shaders.AsyncGlPrograms.ready()
                 && (target==OutputTarget.MAIN_TARGET || target==OutputTarget.ITEM_ENTITY_TARGET) ? variant(source):null;
         if(selected==null){pass.setPipeline(source);return;}
         LabPbrAtlas field=null;

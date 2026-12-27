@@ -49,12 +49,6 @@ public final class TerrainDiffuseReceiver {
     private static GpuTexture ownerTexture;
     private static GpuTextureView ownerView;
     private static boolean recordOwners,ownerUnavailable;
-    public static void precompileSteadyPipelines(){
-        var device=RenderSystem.getDevice();
-        device.precompilePipeline(SOLID);device.precompilePipeline(CUTOUT);
-        device.precompilePipeline(DRY);device.precompilePipeline(FOLIAGE);
-        device.precompilePipeline(DRY_ONLY);device.precompilePipeline(FOLIAGE_ONLY);
-    }
     private static GpuTextureView detail;
     private static boolean detailLatched;
     private static TerrainWind.Frame wind=TerrainWind.Frame.STILL;

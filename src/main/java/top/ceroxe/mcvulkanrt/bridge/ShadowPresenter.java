@@ -26,6 +26,8 @@ import top.ceroxe.rt.renderer.api.LightingFrameLease;
 import top.ceroxe.rt.renderer.api.NativeLightingPlan;
 import static top.ceroxe.rt.renderer.api.NativeLightingPlan.Signal.*;
 import top.ceroxe.mcvulkanrt.MCVulkanRTClient;
+import top.ceroxe.mcvulkanrt.shaders.AsyncGlPrograms;
+import top.ceroxe.mcvulkanrt.RenderSettings;
 
 /** GPU-first shadow-mask delivery and native-color composition, with scoped CPU fallback. */
 public final class ShadowPresenter implements AutoCloseable {
@@ -126,20 +128,16 @@ public final class ShadowPresenter implements AutoCloseable {
                     trace==0?GpuFormat.RGBA8_UNORM:ReceiverTrace.FORMAT, trace==0?ColorTargetState.WRITE_COLOR:ColorTargetState.WRITE_ALL))
             .withPrimitiveTopology(PrimitiveTopology.TRIANGLES).withCull(false).build();
     }
-    /** Compile the steady-state GL programs while the benchmark's unmeasured warmup is active. */
-    public static void precompileSteadyPipelines() {
-        var device=RenderSystem.getDevice();
-        for(var pipeline:PIPELINES)if(pipeline!=null)device.precompilePipeline(pipeline);
-        for(var pipeline:INLINE_RECEIVER_PIPELINES)if(pipeline!=null)device.precompilePipeline(pipeline);
-        if(SUPPORTS_RECEIVER){
-            device.precompilePipeline(OpticalReceiverReconstruction.CONTINUOUS);
-            device.precompilePipeline(OpticalReceiverReconstruction.CONTINUOUS_CUTOUT);
-            for(int signals=0;signals<4;signals++)for(int identity=0;identity<=16;identity+=16){
-                int key=signals|4|identity;
-                device.precompilePipeline(continuousPipeline(key,false));
-                device.precompilePipeline(continuousPipeline(key,true));
-            }
-        }
+    public static void requestStartupPipelines(){
+        if(!AsyncGlPrograms.running())return;
+        boolean coarse=RenderSettings.SHADOW_SCALE.value()>1&&SUPPORTS_RECEIVER;
+        boolean inline=SUPPORTS_RECEIVER&&!coarse&&INLINE_RECEIVER_PLANES;
+        int signals=(RenderSettings.DIRECTIONAL_SPECULAR.enabled()?1:0)
+                |(coarse&&RenderSettings.SHADOW_RECONSTRUCTION.enabled()&&RenderSettings.SUN_PENUMBRA.enabled()?2:0);
+        int key=signals|(SUPPORTS_RECEIVER?4:0)|(coarse?16:0);
+        if(coarse)AsyncGlPrograms.request(continuousPipeline(key,true));
+        AsyncGlPrograms.request(coveragePipeline(key,inline,true));
+        AsyncGlPrograms.request(coarse?continuousPipeline(key,false):inline?INLINE_RECEIVER_PIPELINES[signals]:PIPELINES[key]);
     }
     private GpuTexture mask,specular,penumbra,directRefinement,indirect,receiverDistance;
     private GpuTextureView maskView,specularView,penumbraView,dielectricView,dielectricRefinementView,
@@ -396,6 +394,24 @@ public final class ShadowPresenter implements AutoCloseable {
                 && ReceiverTrace.ENABLED && useReceiver;
         // Diagnostic passes must all see the untouched native raster.
         boolean traceAfterComposite=traceReceivers || stageImages || WorldFrameCapture.opticalComparison();
+        boolean useSpecular=specularValid&&!omitSpecularForComparison;
+        // Never draw a partial set of passes or touch the destination until
+        // the exact shader permutations for this frame have been published.
+        if(AsyncGlPrograms.running()){
+            boolean ready=AsyncGlPrograms.request(select(target,useSpecular,receiverInput,0,inlineReceiver,false));
+            if(CutoutLayers.pending(target.width,target.height))ready&=AsyncGlPrograms.request(select(target,useSpecular,receiverInput,0,inlineReceiver,true));
+            if(traceReceivers)for(int i=1;i<=ReceiverTrace.STAGES.length;i++)ready&=AsyncGlPrograms.request(select(target,useSpecular,receiverInput,i,false,false));
+            if(stageImages||WorldFrameCapture.opticalComparison()){
+                ready&=AsyncGlPrograms.request(select(target,false,null,0,false,false));
+                ready&=AsyncGlPrograms.request(select(target,useSpecular,receiverInput,0,false,false));
+                ready&=AsyncGlPrograms.request(select(target,false,receiverInput,0,false,false));
+                if(penumbraValid&&WorldFrameCapture.grassFrame()){
+                    penumbraValid=false;
+                    try{ready&=AsyncGlPrograms.request(select(target,useSpecular,receiverInput,0,false,false));}finally{penumbraValid=true;}
+                }
+            }
+            if(!ready)return false;
+        }
         boolean barrier=!traceAfterComposite && canCompositeInPlace(target.getColorTexture());
         if(reportedBarrier==null||reportedBarrier!=barrier){MCVulkanRTClient.LOG.info("NATIVE_COMPOSITE_PATH: samePixelBarrier={}, fullColorCopy={}",barrier,!barrier);reportedBarrier=barrier;}
         if(!barrier&&!matches(nativeView,target.width,target.height)) {
@@ -453,7 +469,6 @@ public final class ShadowPresenter implements AutoCloseable {
             top.ceroxe.mcvulkanrt.diagnostics.ComponentTiming.end("delivery.nativeColorCopy",copyStarted);
             top.ceroxe.mcvulkanrt.diagnostics.ComponentTiming.count("delivery.nativeColorCopiedBytes",4L*target.width*target.height);
         }
-        boolean useSpecular=specularValid&&!omitSpecularForComparison;
         var input=barrier?target.getColorTextureView():nativeView;
         if(traceAfterComposite)
             drawLighting(encoder,target,target.getColorTextureView(),input,useSpecular,receiverInput,cameraUniform,0,inlineReceiver);
@@ -587,6 +602,19 @@ public final class ShadowPresenter implements AutoCloseable {
             return p;
         }
     }
+    private RenderPipeline select(RenderTarget target,boolean useSpecular,GpuTextureView opticalDiffuse,int trace,boolean inlineReceiver,boolean layers){
+        boolean mineral=!SPECULAR_DIAGNOSTIC&&opticalDiffuse==null&&TerrainDiffuseReceiver.needsMineralReceiver()
+                &&matches(TerrainDiffuseReceiver.current(),target.width,target.height);
+        boolean identity=identityValid&&opticalDiffuse!=null&&!inlineReceiver;
+        int signals=(useSpecular?1:0)|(penumbraValid?2:0);
+        int key=signals|(opticalDiffuse!=null?4:0)|(mineral?8:0)|(identity?16:0);
+        boolean coarse=!layers&&opticalDiffuse!=null&&!inlineReceiver
+                &&needsCoarseReconstruction(mask.getWidth(0),mask.getHeight(0),target.width,target.height);
+        boolean witnesses=coarse&&CutoutLayers.pending(target.width,target.height);
+        return trace!=0?ReceiverTrace.pipeline(trace,useSpecular,penumbraValid,identity,witnesses)
+                :coarse?continuousPipeline(key,witnesses):layers?coveragePipeline(key,inlineReceiver,true)
+                :inlineReceiver?INLINE_RECEIVER_PIPELINES[signals]:PIPELINES[key];
+    }
     private void drawLighting(CommandEncoder encoder, RenderTarget target, GpuTextureView output, GpuTextureView input,
             boolean useSpecular, GpuTextureView opticalDiffuse, GpuBufferSlice cameraUniform,int trace) {
         drawLighting(encoder,target,output,input,useSpecular,opticalDiffuse,cameraUniform,trace,false);
@@ -616,20 +644,12 @@ public final class ShadowPresenter implements AutoCloseable {
             boolean mineralOnly=!SPECULAR_DIAGNOSTIC && opticalDiffuse==null && TerrainDiffuseReceiver.needsMineralReceiver()
                     && matches(TerrainDiffuseReceiver.current(),target.width,target.height);
             boolean identity=identityValid&&opticalDiffuse!=null&&!inlineReceiver;
-            int signals=(useSpecular?1:0)|(penumbraValid?2:0);
-            int key=signals|(opticalDiffuse!=null?4:0)|(mineralOnly?8:0)|(identity?16:0);
-            // Only a non-aligned resolve needs neighbours. The lists are still
-            // immutable here; the subsequent layer draw publishes the owners.
             boolean witnesses=!layers&&opticalDiffuse!=null&&!inlineReceiver
                     &&(mask.getWidth(0)!=target.width||mask.getHeight(0)!=target.height)
                     &&CutoutLayers.pending(target.width,target.height);
             boolean coarseSheet=!layers&&opticalDiffuse!=null&&!inlineReceiver
                     &&needsCoarseReconstruction(mask.getWidth(0),mask.getHeight(0),target.width,target.height);
-            var pipeline=trace!=0?ReceiverTrace.pipeline(trace,useSpecular,penumbraValid,identity,witnesses)
-                    :coarseSheet?continuousPipeline(key,witnesses)
-                    :layers||witnesses?coveragePipeline(key,inlineReceiver,layers)
-                    :inlineReceiver?INLINE_RECEIVER_PIPELINES[signals]
-                    :PIPELINES[key];
+            var pipeline=select(target,useSpecular,opticalDiffuse,trace,inlineReceiver,layers);
             pass.setPipeline(pipeline);
             pass.setUniform("Fog", RenderSystem.getShaderFog());
             pass.setUniform("OpticalFrame", cameraUniform);

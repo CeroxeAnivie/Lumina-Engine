@@ -7,7 +7,7 @@
     "BiomeZoomMixin",
     "PacketSkyLightEdgeAccess",
     "PacketSkyLightApplyMixin",
-    "GlShaderCompilationKeyAccess",
+    "LinkedProgramAccess",
     "VulkanShaderCompilationKeyAccess",
     "PrecompiledOpenGlShaderMixin",
     "PrecompiledVulkanShaderMixin",

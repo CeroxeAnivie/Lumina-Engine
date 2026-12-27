@@ -86,7 +86,7 @@ public final class WorldAtmosphere {
         drew = false;
         uniform = null;
         bounceFrame = null;
-        eligible = sky && RenderSettings.CINEMATIC_ATMOSPHERE.enabled() && RenderSettings.RT.enabled();
+        eligible = sky && RenderSettings.CINEMATIC_ATMOSPHERE.enabled() && RenderSettings.RT.enabled() && top.ceroxe.mcvulkanrt.shaders.AsyncGlPrograms.ready();
         if(!eligible && ((!RenderSettings.CINEMATIC_ATMOSPHERE.enabled()&&!LabPbrAtlas.present()) || !RenderSettings.RT.enabled())) {
             DrySurfaceAtlas.suspend();
         }

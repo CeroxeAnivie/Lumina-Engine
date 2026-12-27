@@ -138,7 +138,7 @@ public final class LiquidMedia {
     private LiquidMedia(){}
     private static Identifier id(String name){return Identifier.fromNamespaceAndPath("mcvulkanrt",name);}
     public static boolean enabled() {
-        return RenderSettings.LIQUID_MEDIA.enabled() && !RenderControl.disabled();
+        return RenderSettings.LIQUID_MEDIA.enabled() && !RenderControl.disabled() && top.ceroxe.mcvulkanrt.shaders.AsyncGlPrograms.ready();
     }
     public static boolean dielectricSurfaceEnabled() {
         return enabled() && RenderSettings.LIQUID_SURFACE.enabled();

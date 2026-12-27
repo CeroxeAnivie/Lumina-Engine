@@ -70,8 +70,7 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
 
     @Override public void warmup(int framebufferWidth,int framebufferHeight){
         if (RenderControl.disabled() || framebufferWidth <= 0 || framebufferHeight <= 0 || driver != null) return;
-        ShadowPresenter.precompileSteadyPipelines();
-        top.ceroxe.mcvulkanrt.bridge.TerrainDiffuseReceiver.precompileSteadyPipelines();
+        ShadowPresenter.requestStartupPipelines();
         driver=new NativeLightingDriver(runtimeCacheRoot);
         int width=ShadowSampling.extent(framebufferWidth),height=ShadowSampling.extent(framebufferHeight);
         var environment=EnvironmentState.neutral();
@@ -82,14 +81,16 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
     }
 
     @Override public boolean reportWarmup() {
+        if(!top.ceroxe.mcvulkanrt.shaders.AsyncGlPrograms.ready()) { RenderStatus.waiting("后台准备显示管线");return true; }
         if (driver == null || driver.warmupReady()) return false;
         driver.reportStartup();
         return true;
     }
 
-    @Override public boolean startupReady() { return driver != null && driver.warmupReady(); }
+    @Override public boolean startupReady() { return driver != null && driver.warmupReady() && top.ceroxe.mcvulkanrt.shaders.AsyncGlPrograms.ready(); }
 
     @Override public void prepare(TerrainFrame terrain,CameraFrame camera){
+        if(!top.ceroxe.mcvulkanrt.shaders.AsyncGlPrograms.ready())return;
         if(surfaceReservation!=null&&surfaceReservation.terrain()==terrain&&surfaceReservation.camera()==camera)return;
         abandonSurfaceReservation();
         // The previous native submission is joined at the actual swap boundary by
@@ -219,6 +220,7 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
         return new IllegalStateException("RTXPT presentation "+(Thread.currentThread().isInterrupted()?"interrupted":"timed out")+": "+stage);
     }
     private boolean readyForFrame(TerrainFrame terrain,CameraFrame camera,long deadline){
+        if(!top.ceroxe.mcvulkanrt.shaders.AsyncGlPrograms.ready())return false;
         if(driver==null)return true;
         if(!driver.warmupReady())return false;
         // Even a matching envelope can be invalidated between early submit and display.
