@@ -9,7 +9,7 @@ import net.minecraft.resources.Identifier;
 import org.junit.jupiter.api.*;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.*;
-import top.ceroxe.mcvulkanrt.bridge.ShadowPresenter;
+import top.ceroxe.mcvulkanrt.bridge.HostColorBarrier;
 import top.ceroxe.mcvulkanrt.shaders.DisplayShaderLayout;
 import top.ceroxe.mcvulkanrt.shaders.PrecompiledDisplayShaders;
 import static org.junit.jupiter.api.Assertions.*;
@@ -66,7 +66,7 @@ class NativeCompositeBarrierGpuTest {
                 byte[] expected=read(w,h);
                 bind(DisplayShaderLayout.samplerSlot("SceneSampler"),target);
                 glTexSubImage2D(GL_TEXTURE_2D,0,0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
-                ShadowPresenter.nativeColorBarrier();glDrawArrays(GL_TRIANGLES,0,3);
+                HostColorBarrier.nativeColorBarrier();glDrawArrays(GL_TRIANGLES,0,3);
                 byte[] actual=read(w,h);assertArrayEquals(expected,actual,"daylight="+daylight);
                 int changed=0;
                 for(int i=0;i<actual.length;i+=4){
@@ -96,7 +96,7 @@ class NativeCompositeBarrierGpuTest {
                 int target=texture(w,h,nativeBytes.duplicate()),copy=texture(w,h,nativeBytes.duplicate()),mask=texture(mw,mh,maskBytes),depth=glGenTextures();
                 try {glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,depth);var depthBytes=ByteBuffer.allocateDirect(w*h*4).order(ByteOrder.nativeOrder()).asFloatBuffer();for(int i=0;i<w*h;i++)depthBytes.put(i%13==0?0f:.001f+random.nextFloat()*.999f);depthBytes.flip();glTexImage2D(GL_TEXTURE_2D,0,GL_R32F,w,h,0,GL_RED,GL_FLOAT,depthBytes);parameters();
                     glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,target,0);assertEquals(GL_FRAMEBUFFER_COMPLETE,glCheckFramebufferStatus(GL_FRAMEBUFFER));glViewport(0,0,w,h);bind(0,mask);bind(1,depth);bind(2,copy);glDrawArrays(GL_TRIANGLES,0,3);byte[] expected=read(w,h);
-                    glBindTexture(GL_TEXTURE_2D,target);glTexSubImage2D(GL_TEXTURE_2D,0,0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,nativeBytes.duplicate());bind(2,target);ShadowPresenter.nativeColorBarrier();glDrawArrays(GL_TRIANGLES,0,3);byte[] actual=read(w,h);
+                    glBindTexture(GL_TEXTURE_2D,target);glTexSubImage2D(GL_TEXTURE_2D,0,0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,nativeBytes.duplicate());bind(2,target);HostColorBarrier.nativeColorBarrier();glDrawArrays(GL_TRIANGLES,0,3);byte[] actual=read(w,h);
                     assertArrayEquals(expected,actual,"All color/alpha bytes must match for scene "+test);assertEquals(GL_NO_ERROR,glGetError());
                     for(int i=0;i<actual.length;i++)if(i%4!=3){int value=Byte.toUnsignedInt(actual[i]),prior=Byte.toUnsignedInt(original[i]);if(value>prior)bright++;if(value<prior)dark++;}checked+=(long)w*h;
                 }finally{glDeleteTextures(target);glDeleteTextures(copy);glDeleteTextures(mask);glDeleteTextures(depth);}

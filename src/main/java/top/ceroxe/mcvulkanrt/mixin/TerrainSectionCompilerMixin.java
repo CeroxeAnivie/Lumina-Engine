@@ -102,11 +102,10 @@ abstract class TerrainSectionCompilerMixin {
         if (count>0) ((TerrainSurfaceFlags.Writer)writer).mcvulkanrt$emissiveVertices(first.get(),count);
     }
     @Inject(method="compile",at=@At("HEAD"))
-    private void beginLiquids(SectionPos section,RenderSectionRegion region,VertexSorting sorting,
+    private void beginMedia(SectionPos section,RenderSectionRegion region,VertexSorting sorting,
             SectionBufferBuilderPack builders,CallbackInfoReturnable<SectionCompiler.Results> result,
             @Share("opticalCapture") LocalRef<OpticalMediumGeometry.Capture> captureRef){
         if (region instanceof OpticalRasterRegion raster && raster.isFallback()) return;
-        top.ceroxe.mcvulkanrt.bridge.LiquidBoundaryCapture.begin();
         if (WaterMediumGeometry.ENABLED) WaterMediumGeometry.beginSection();
         captureRef.set(new OpticalMediumGeometry.Capture(section,mcvulkanrt$optics));
     }
@@ -141,7 +140,6 @@ abstract class TerrainSectionCompilerMixin {
             mcvulkanrt$splitRasterFaces(compiled, sorting, builders);
             return;
         }
-        ((top.ceroxe.mcvulkanrt.bridge.LiquidMesh.Owner)(Object)compiled).mcvulkanrt$liquid(top.ceroxe.mcvulkanrt.bridge.LiquidBoundaryCapture.finish());
         var capture = captureRef.get();
         var original = raster == null ? region : raster.original();
         List<OpticalMediumMesh> media = capture == null ? List.of() : capture.finish(original,section);

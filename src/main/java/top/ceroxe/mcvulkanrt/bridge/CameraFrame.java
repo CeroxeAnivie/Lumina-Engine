@@ -41,6 +41,17 @@ public final class CameraFrame {
             target.set(column, row, cameraToWorld[column * 4 + row]);
         return target;
     }
+    /** Exact display projection, including bob/hurt, offset and the original Minecraft depth convention. */
+    public float[] reversedClipFromRelative(float[] origin) {
+        if(origin.length!=3)throw new IllegalArgumentException("Invalid relative world origin");
+        var clip=new Matrix4d();
+        for(int col=0;col<4;col++)for(int row=0;row<4;row++)
+            clip.set(col,row,row==2?projection[12+col]-projection[8+col]:projection[4*row+col]);
+        clip.mul(worldToViewRotation(new Matrix4d())).translate(origin[0]-x(),origin[1]-y(),origin[2]-z());
+        var out=new float[16];
+        for(int col=0;col<4;col++)for(int row=0;row<4;row++)out[4*col+row]=(float)clip.get(col,row);
+        return out;
+    }
     public double x() { return cameraToWorld[3]; }
     public double y() { return cameraToWorld[7]; }
     public double z() { return cameraToWorld[11]; }

@@ -1,7 +1,6 @@
 package top.ceroxe.mcvulkanrt.bridge;
 
 import com.mojang.blaze3d.opengl.GlTexture;
-import com.mojang.blaze3d.textures.GpuTexture;
 import com.mojang.blaze3d.textures.GpuTextureView;
 import java.util.Locale;
 import java.nio.ByteBuffer;
@@ -37,20 +36,11 @@ public final class OpticalDiagnostics {
     private static final java.util.Map<Long,float[]> HOST_RESPONSES=new java.util.LinkedHashMap<>();
     private static final java.util.Map<Long,String> CAMERA_TRANSFORMS=new java.util.LinkedHashMap<>();
     private static final java.util.Map<Long,String> LIGHTMAP_CAPTURE_STATES=new java.util.LinkedHashMap<>();
-    private static final java.util.Set<String> EXPORTED_TRACE_STAGES=new java.util.HashSet<>();
-    private static volatile boolean TRACE_CAPTURE_ARMED;
     private static String testBaselineInvariantSignature;
     private static long testBaselineCameraSequence=-1;
     private static float[] testBaselineHostResponse;
     private record Previous(int width,int height,float[] values) {}
     private OpticalDiagnostics() {}
-
-    public static void armReceiverTraceCapture(String reason){
-        if(!ENABLED)return;
-        synchronized(EXPORTED_TRACE_STAGES){EXPORTED_TRACE_STAGES.clear();TRACE_CAPTURE_ARMED=true;}
-        MCVulkanRTClient.LOG.info("OPTICAL_RECEIVER_TRACE_CAPTURE_ARMED reason={} diagnosticFrame={} tracedFrames={}",
-                reason,frame,TerrainRenderer.tracedFrames());
-    }
 
     public static void opticalScene(TerrainFrame.OpticalSections optics, CameraFrame camera) {
         if (!ENABLED || optics == null || camera == null) return;
@@ -125,21 +115,6 @@ public final class OpticalDiagnostics {
                 nearestEmitter.edgeUx(),nearestEmitter.edgeUy(),nearestEmitter.edgeUz(),nearestEmitter.edgeVx(),nearestEmitter.edgeVy(),nearestEmitter.edgeVz());
     }
 
-    public static void lighting(String stage, int width, int height, boolean indirect, boolean receiver,
-            boolean reconstruction, boolean motion, CameraFrame camera, GlTexture mask, GlTexture indirectTexture, GlTexture receiverTexture) {
-        if (!ENABLED) return;
-        var out = new StringBuilder("OPTICAL_LIGHTING stage=").append(stage).append(" frame=").append(frame)
-                .append(" extent=").append(width).append('x').append(height).append(" indirect=").append(indirect)
-                .append(" receiver=").append(receiver).append(" reconstruction=").append(reconstruction)
-                .append(" motion=").append(motion);
-        if(camera!=null)out.append(" cameraSeq=").append(camera.sequence).append(" camera=(")
-                .append(fmt(camera.x())).append(',').append(fmt(camera.y())).append(',').append(fmt(camera.z())).append(')');
-        if (mask != null) out.append(" mask{").append(stats(stage+"-mask",mask,frame)).append('}');
-        if (indirectTexture != null) out.append(" indirectField{").append(stats(stage+"-indirect",indirectTexture,frame)).append('}');
-        if (receiverTexture != null) out.append(" receiverPlane{").append(stats(stage+"-receiver",receiverTexture,frame)).append('}');
-        MCVulkanRTClient.LOG.info(out.toString());
-    }
-
     public static void indirectChain(String stage,Object... fields){
         if(!ENABLED)return;
         var out=new StringBuilder("OPTICAL_INDIRECT_CHAIN stage=").append(stage);
@@ -192,28 +167,6 @@ public final class OpticalDiagnostics {
         }catch(java.io.IOException failure){
             MCVulkanRTClient.LOG.error("OPTICAL_RECEIVER_PIXEL_CSV_WRITE_FAILED reason={}",failure.toString());
         }
-    }
-
-    public static void receiverSamplerBinding(String stage,CameraFrame camera,GlTexture indirect,Object samplerView,
-            int framebufferWidth,int framebufferHeight,boolean reconstruction,boolean specular){
-        if(!ENABLED)return;
-        MCVulkanRTClient.LOG.info("OPTICAL_AB_SAMPLER_BIND stage={} cameraSeq={} camera={} diagnosticFrame={} tracedFrames={} indirectTextureId={} indirectExtent={} samplerViewIdentity={} framebuffer={}x{} reconstruction={} specular={} lightmapCapture={}",
-                stage,camera==null?"missing":camera.sequence,camera==null?"missing":camera.x()+","+camera.y()+","+camera.z(),
-                frame,TerrainRenderer.tracedFrames(),indirect==null?"null":indirect.glId(),
-                indirect==null?"null":indirect.getWidth(0)+"x"+indirect.getHeight(0),
-                samplerView==null?"null":System.identityHashCode(samplerView),framebufferWidth,framebufferHeight,
-                reconstruction,specular,MinecraftLighting.diagnosticCaptureState());
-    }
-
-    public static void receiverDrawBinding(String stage,CameraFrame camera,GpuTextureView sampledView,
-            int framebufferWidth,int framebufferHeight,boolean reconstruction,boolean specular){
-        if(!ENABLED)return;
-        GpuTexture texture=sampledView==null?null:sampledView.texture();
-        MCVulkanRTClient.LOG.info("OPTICAL_AB_DRAW_BIND stage={} cameraSeq={} diagnosticFrame={} tracedFrames={} sampledViewIdentity={} sampledTextureIdentity={} sampledTexture={} framebuffer={}x{} reconstruction={} specular={}",
-                stage,camera==null?"missing":camera.sequence,frame,TerrainRenderer.tracedFrames(),
-                sampledView==null?"null":System.identityHashCode(sampledView),texture==null?"null":System.identityHashCode(texture),
-                texture==null?"null":texture.getWidth(0)+"x"+texture.getHeight(0)+"/"+texture.getFormat(),
-                framebufferWidth,framebufferHeight,reconstruction,specular);
     }
 
     public static void frameInputs(long sequence,long cameraSequence,Object cameraToWorld,Object projection,
@@ -300,64 +253,6 @@ public final class OpticalDiagnostics {
             digest.update(input.duplicate());
             return java.util.HexFormat.of().formatHex(digest.digest());
         }catch(NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}
-    }
-
-    static void receiverTrace(String stage, GlTexture texture,CameraFrame camera) {
-        if (!ENABLED || texture == null) return;
-        String meaning=switch(stage){
-            case "01h-base-gain-weight" -> "rgba=baseGain.rgb,receiverWeight.a; -1=discarded";
-            case "01i-final-gain-path" -> "rgba=finalGain.rgb,tracePath.a; -1=discarded-or-unused";
-            case "01j-four-taps" -> "rgba=tapWeights.xyzw; -1=discarded,nonnegative=per-tap receiver weights";
-            case "01k-support-ring" -> "rgba=directConfidence,indirectMass,specularMass,missing; -1=field-not-written";
-            case "01l-anchor" -> "rgba=anchor.xy,ownerFlag,anchorSupport; all -1=not-applicable";
-            default -> "rgba=shader trace payload; -1=sentinel";
-        };
-        MCVulkanRTClient.LOG.info("OPTICAL_RECEIVER_TRACE stage={} meaning={} {}",stage,meaning,stats("trace-"+stage,texture,frame));
-        receiverTraceCsv(stage,texture,camera);
-    }
-
-    private static void receiverTraceCsv(String stage,GlTexture texture,CameraFrame camera){
-        if(!TRACE_CAPTURE_ARMED)return;
-        synchronized(EXPORTED_TRACE_STAGES){if(!EXPORTED_TRACE_STAGES.add(stage))return;}
-        int width=texture.getWidth(0),height=texture.getHeight(0),n=Math.multiplyExact(Math.multiplyExact(width,height),4);
-        if(width>1024||height>768){
-            MCVulkanRTClient.LOG.warn("OPTICAL_RECEIVER_TRACE_CSV_SKIPPED stage={} extent={}x{} reason=diagnostic-readback-bound",stage,width,height);
-            return;
-        }
-        var bytes=MemoryUtil.memAlloc(Math.multiplyExact(n,Float.BYTES));
-        int previous=GL11.glGetInteger(GL21.GL_PIXEL_PACK_BUFFER_BINDING);
-        try{
-            GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER,0);
-            GL45.glGetTextureSubImage(texture.glId(),0,0,0,0,width,height,1,GL11.GL_RGBA,GL11.GL_FLOAT,bytes);
-            int error=GL11.glGetError();
-            if(error!=GL11.GL_NO_ERROR){MCVulkanRTClient.LOG.error("OPTICAL_RECEIVER_TRACE_CSV_READ_FAILED stage={} glError=0x{}",stage,Integer.toHexString(error));return;}
-            var values=bytes.order(ByteOrder.nativeOrder()).asFloatBuffer();
-            var directory=net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("diagnostics");
-            java.nio.file.Files.createDirectories(directory);
-            var output=directory.resolve("optical-trace-"+stage+"-"+frame+"-"+System.currentTimeMillis()+".csv");
-            try(var writer=java.nio.file.Files.newBufferedWriter(output,java.nio.charset.StandardCharsets.UTF_8,
-                    java.nio.file.StandardOpenOption.CREATE_NEW,java.nio.file.StandardOpenOption.WRITE)){
-                writer.write("diagnosticFrame,cameraSequence,cameraX,cameraY,cameraZ,textureId,width,height,glX,glY,screenX,screenY,u,v,r,g,b,a\n");
-                int x0=width/8,x1=width*7/8,y0=height/8,y1=height*7/8;
-                for(int y=y0;y<y1;y++)for(int x=x0;x<x1;x++){
-                    int i=(y*width+x)*4;float r=values.get(i),g=values.get(i+1),b=values.get(i+2),a=values.get(i+3);
-                    if(r==-1f&&g==-1f&&b==-1f&&a==-1f)continue;
-                    writer.write(frame+","+(camera==null?"missing":camera.sequence)+","+
-                            (camera==null?"missing":camera.x())+","+(camera==null?"missing":camera.y())+","+(camera==null?"missing":camera.z())+","+
-                            texture.glId()+","+width+","+height+","+x+","+y+","+x+","+(height-1-y)+","+
-                            ((x+.5)/width)+","+((height-y-.5)/height)+","+r+","+g+","+b+","+a+"\n");
-                }
-            }
-            MCVulkanRTClient.LOG.info("OPTICAL_RECEIVER_TRACE_CSV stage={} path={} extent={}x{} textureId={} bytes={}",
-                    stage,output.toAbsolutePath(),width,height,texture.glId(),java.nio.file.Files.size(output));
-            synchronized(EXPORTED_TRACE_STAGES){if(EXPORTED_TRACE_STAGES.size()>=5){TRACE_CAPTURE_ARMED=false;
-                MCVulkanRTClient.LOG.info("OPTICAL_RECEIVER_TRACE_CAPTURE_COMPLETE diagnosticFrame={} stages={}",frame,EXPORTED_TRACE_STAGES);}}
-        }catch(java.io.IOException failure){
-            MCVulkanRTClient.LOG.error("OPTICAL_RECEIVER_TRACE_CSV_WRITE_FAILED stage={} reason={}",stage,failure.toString());
-        }finally{
-            GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER,previous);
-            MemoryUtil.memFree(bytes);
-        }
     }
 
     public static void testIndirectSample(String stage, CameraFrame camera, int width, int height, float[] rgba,float[] receiver) {

@@ -6,16 +6,15 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import top.ceroxe.mcvulkanrt.WaterfallCoverage;
-import top.ceroxe.mcvulkanrt.bridge.LiquidMedia;
+import net.minecraft.client.renderer.LevelRenderer;
 
 final class WaterfallCoverageMixin {
     private WaterfallCoverageMixin() {}
 
-    @Mixin(value = LiquidMedia.class, remap = false)
+    @Mixin(LevelRenderer.class)
     static abstract class World {
-        // The world composite is complete; endFrame has not cleared the borrowed mask yet.
-        @Inject(method = "endFrame", at = @At("HEAD"))
-        private static void beforeRelease(CallbackInfo ci) { WaterfallCoverage.worldFinished(); }
+        @Inject(method = "render", at = @At("RETURN"), order = 2000)
+        private void afterWorld(CallbackInfo ci) { WaterfallCoverage.worldFinished(); }
     }
 
     @Mixin(Minecraft.class)

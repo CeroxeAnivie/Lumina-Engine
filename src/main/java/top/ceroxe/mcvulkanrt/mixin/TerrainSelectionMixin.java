@@ -93,6 +93,7 @@ abstract class TerrainSelectionMixin {
         mcvulkanrt$preparedChunks = null;
         try(var timing=StageTiming.render("world.cameraAndLighting")){
             TerrainBridge.beginWorld(); TerrainBridge.camera(camera); TerrainBridge.lighting(levelRenderState);
+            TerrainBridge.worldFogColor(color);
         }
         try(var timing=StageTiming.render("world.beginAtmosphere")){top.ceroxe.mcvulkanrt.bridge.WorldAtmosphere.begin(sky);}
         try(var timing=StageTiming.render("world.captureEntities")){
@@ -152,9 +153,8 @@ abstract class TerrainSelectionMixin {
     @Inject(method="render",at=@At("RETURN"))
     private void endWorld(CallbackInfo ci){
         try{
-            try(var timing=StageTiming.render("world.liquidInclusive")){LiquidMedia.composite();}
             try(var timing=StageTiming.render("world.finishInclusive")){top.ceroxe.mcvulkanrt.bridge.WorldAtmosphere.finish();}
-        }finally{top.ceroxe.mcvulkanrt.bridge.WorldFrameCapture.end();LiquidMedia.endFrame();OpticalFallbackDraw.end();}
+        }finally{top.ceroxe.mcvulkanrt.bridge.WorldFrameCapture.end();OpticalFallbackDraw.end();}
         mcvulkanrt$fogOcclusion = null;
         mcvulkanrt$faceCullingEye = null;
         top.ceroxe.mcvulkanrt.bridge.FeatureGeometry.end();
@@ -172,20 +172,14 @@ abstract class TerrainSelectionMixin {
         return geometry.needsUpload(TerrainTranslucency.Camera.at(eye, origin.getX(), origin.getY(), origin.getZ()));
     }
 
-    @Unique private boolean mcvulkanrt$collectOwners;
     @Inject(method = "prepareChunkRenders", at = @At("HEAD"))
     private void begin(Matrix4fc view, CallbackInfoReturnable<ChunkSectionsToRender> cir) {
         mcvulkanrt$collectAnimationUsage = VisibleBlockAnimations.enabled();
         mcvulkanrt$faceCullingEye = RenderSettings.BLOCK_FACE_CULLING.enabled()
                 && !(SharedConstants.DEBUG_HOTKEYS && Minecraft.getInstance().wireframe) ? TerrainBridge.cameraFrame() : null;
         mcvulkanrt$sectionInputs.begin(view);
-        mcvulkanrt$collectOwners=top.ceroxe.mcvulkanrt.bridge.VisibleSurfaceHints.ENABLED
-                &&RenderSettings.SHADOW_SCALE.value()>1&&!Minecraft.getInstance().wireframe;
-        if(mcvulkanrt$collectOwners)
-            top.ceroxe.mcvulkanrt.bridge.RasterOwnerTable.begin(TerrainBridge.cameraFrame());
         TerrainBridge.beginSelection();
         OpticalFallbackDraw.begin(view, levelRenderState.cameraRenderState.pos);
-        top.ceroxe.mcvulkanrt.bridge.LiquidMedia.terrainView(view);
     }
 
     @Redirect(method = "prepareChunkRenders", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/chunk/SectionRenderDispatcher$RenderSection;getSectionMesh()Lnet/minecraft/client/renderer/chunk/SectionMesh;"))
@@ -194,7 +188,6 @@ abstract class TerrainSelectionMixin {
         if (mcvulkanrt$collectAnimationUsage && mesh.hasRenderableLayers()) {
             VisibleBlockAnimations.mark(mesh instanceof VisibleBlockAnimations.Mesh usage ? usage.mcvulkanrt$animationUsage() : null);
         }
-        top.ceroxe.mcvulkanrt.bridge.LiquidMedia.select(section,mesh);
         if (mesh instanceof OpticalFallbackMesh.Owner owner) {
             var fallback = owner.mcvulkanrt$opticalFallback();
             if (!fallback.isEmpty()) {
@@ -303,7 +296,7 @@ abstract class TerrainSelectionMixin {
                 && mesh instanceof CompiledTerrain terrain && terrain.mcvulkanrt$complete()) {
             var geometry = terrain.mcvulkanrt$mesh(layer);
             if (geometry != null && mcvulkanrt$fogOcclusion.covers(origin, geometry)) {
-                TerrainBridge.admitted(mesh, layer, draw, origin, section.getVisibility(now));
+                TerrainBridge.admitted(mesh, layer, draw, origin, section.getVisibility(now), false);
                 return null;
             }
         }
@@ -328,25 +321,19 @@ abstract class TerrainSelectionMixin {
             @Local SectionMesh mesh, @Local ChunkSectionLayer layer, @Local BlockPos origin,
             @Local SectionRenderDispatcher.RenderSectionBufferSlice binding) {
         var eye = mcvulkanrt$faceCullingEye;
-        boolean owner=mcvulkanrt$collectOwners&&layer==ChunkSectionLayer.SOLID;
-        if ((eye != null||owner) && (layer.pipeline() == RenderPipelines.SOLID_TERRAIN || layer.pipeline() == RenderPipelines.CUTOUT_TERRAIN)
+        if (eye != null && (layer.pipeline() == RenderPipelines.SOLID_TERRAIN || layer.pipeline() == RenderPipelines.CUTOUT_TERRAIN)
                 && mesh instanceof CompiledTerrain terrain && terrain.mcvulkanrt$complete()) {
             @SuppressWarnings("unchecked") var draw = (RenderPass.Draw<GpuBufferSlice[]>) original;
             var geometry = terrain.mcvulkanrt$mesh(layer);
             if (draw.indexBuffer() == null && geometry != null && geometry.indexCount() == draw.indexCount()) {
                 var ranges = geometry.faceRanges();
                 var selected = mcvulkanrt$faceRanges;
-                if (eye!=null && ranges != null && ranges.select(eye.x() - origin.getX(), eye.y() - origin.getY(), eye.z() - origin.getZ(), selected)) {
-                    if(owner && (selected.firstCount==0 || selected.secondCount==0))
-                        top.ceroxe.mcvulkanrt.bridge.RasterOwnerTable.register(mcvulkanrt$sectionInputs.size()-1,geometry,
-                                origin.getX(),origin.getY(),origin.getZ(),selected.firstCount>0?selected.first:selected.second);
+                if (ranges != null && ranges.select(eye.x() - origin.getX(), eye.y() - origin.getY(), eye.z() - origin.getZ(), selected)) {
                     var cache = (SectionDrawCommands.Slice) (Object) binding;
                     if (selected.firstCount > 0) append.call(draws, cache.mcvulkanrt$faceDraw(draw, 0, selected.first, selected.firstCount));
                     if (selected.secondCount > 0) append.call(draws, cache.mcvulkanrt$faceDraw(draw, 1, selected.second, selected.secondCount));
                     return selected.firstCount > 0 || selected.secondCount > 0;
                 }
-                if(owner)top.ceroxe.mcvulkanrt.bridge.RasterOwnerTable.register(mcvulkanrt$sectionInputs.size()-1,geometry,
-                        origin.getX(),origin.getY(),origin.getZ(),0);
             }
         }
         return append.call(draws, original);
@@ -374,6 +361,7 @@ abstract class TerrainSelectionMixin {
     private void bindFallbackAtlas(ChunkSectionsToRender chunks, ChunkSectionLayerGroup group, GpuSampler sampler,
             Operation<Void> draw) {
         try(var timing=StageTiming.gl("world.opaqueGroupInclusive")){
+            if(TerrainBridge.tryNativeWorld())return;
             if (OpticalFallbackDraw.hasModels()) OpticalFallbackDraw.bindAtlas(chunks.textureView(), sampler);
             draw.call(chunks, group, sampler);
         }
@@ -392,13 +380,13 @@ abstract class TerrainSelectionMixin {
     private void fallbackTranslucentModels(ChunkSectionsToRender chunks, ChunkSectionLayerGroup group, GpuSampler sampler,
             Operation<Void> draw) {
         try(var timing=StageTiming.gl("world.translucentGroupInclusive")){
+            if(TerrainBridge.nativeWorldPresented())return;
             draw.call(chunks, group, sampler);
             if (mcvulkanrt$missingOpticalPlane()) OpticalFallbackDraw.drawTranslucent();
         }
     }
 
     @Unique private static boolean mcvulkanrt$missingOpticalPlane() {
-        return OpticalFallbackDraw.hasModels() && (!TerrainBridge.worldPresented() || LiquidMedia.dielectricRadiance() == null
-                || !LiquidMedia.dielectricSurfaceEnabled());
+        return !TerrainBridge.nativeWorldPresented() && OpticalFallbackDraw.hasModels();
     }
 }

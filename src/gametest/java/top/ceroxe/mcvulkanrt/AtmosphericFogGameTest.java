@@ -80,8 +80,8 @@ final class AtmosphericFogGameTest {
                     .map(mesh -> mesh.profileId() + ":" + mesh.rasterIndexCount()).toList();
             MCVulkanRTClient.LOG.info("ATMOSPHERIC_FOG_CAMERA view={} eye={},{},{} matrix={} opticsSections={}", name,
                     camera.x(), camera.y(), camera.z(), java.util.Arrays.toString(camera.cameraToWorld()), optical);
-            MCVulkanRTClient.LOG.info("ATMOSPHERIC_FOG_DIELECTRIC view={} selectedSections/meshes={}", name,
-                    top.ceroxe.mcvulkanrt.bridge.LiquidMedia.dielectricDiagnostics());
+            MCVulkanRTClient.LOG.info("ATMOSPHERIC_FOG_DIELECTRIC view={} cameraMedium={}", name,
+                    top.ceroxe.mcvulkanrt.bridge.LiquidMedia.profile());
             DielectricSweepProbe.frame(name, 0);
         });
         Path screenshot;

@@ -53,12 +53,14 @@ public final class StageTiming {
         phase=name==null?null:render(name);
     }
     public static void beginFrame(){
+        if(WorldFaultTrace.ENABLED)WorldFaultTrace.beginFrame();
         if(!ENABLED)return;
         renderThread=Thread.currentThread();frame++;camera=sequence=0;
         frameSpan=render("frame.runTickInclusive");
         phase("mc.preTick");
     }
     public static void endFrame(){
+        if(WorldFaultTrace.ENABLED)WorldFaultTrace.log("frame.end","presented="+top.ceroxe.mcvulkanrt.bridge.TerrainBridge.worldPresented());
         if(!ENABLED)return;
         if(frameSpan!=null){
             phase(null);

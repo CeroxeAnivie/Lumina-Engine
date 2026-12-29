@@ -93,8 +93,8 @@ class LiquidSurfaceVisibilityGpuTest {
         glViewport(0, 0, SIZE, SIZE);
         glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
         glEnable(GL_DEPTH_TEST);
-        var pipeline = LiquidMedia.SURFACE;
-        var depthState = pipeline.getDepthStencilState();
+        // This is a standalone reference fixture, not a production liquid pipeline.
+        var depthState = com.mojang.blaze3d.pipeline.DepthStencilState.DEFAULT;
         assertEquals(CompareOp.GREATER_THAN_OR_EQUAL, depthState.depthTest());
         glDepthFunc(GL_GEQUAL);
         glDepthMask(depthState.writeDepth());
@@ -108,9 +108,9 @@ class LiquidSurfaceVisibilityGpuTest {
         int program = glCreateProgram();
         try {
             // The isolated context owns these modules; no Minecraft render thread is started.
-            var defines = pipeline.getShaderDefines();
-            var vertex = PrecompiledDisplayShaders.loadOpenGl(pipeline.getVertexShader(), ShaderType.VERTEX, defines);
-            var fragment = PrecompiledDisplayShaders.loadOpenGl(pipeline.getFragmentShader(), ShaderType.FRAGMENT, defines);
+            var defines = new net.minecraft.client.renderer.ShaderDefines(java.util.Map.of(),java.util.Set.of("SURFACE_PASS"));
+            var vertex = PrecompiledDisplayShaders.loadOpenGl(net.minecraft.resources.Identifier.fromNamespaceAndPath("mcvulkanrt","core/liquid_boundary"), ShaderType.VERTEX, defines);
+            var fragment = PrecompiledDisplayShaders.loadOpenGl(net.minecraft.resources.Identifier.fromNamespaceAndPath("mcvulkanrt","core/liquid_surface"), ShaderType.FRAGMENT, defines);
             glAttachShader(program, vertex.getShaderId());
             glAttachShader(program, fragment.getShaderId());
             glLinkProgram(program);

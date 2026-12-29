@@ -101,9 +101,11 @@ public final class MeshConverter {
         for(int index=0;index<next.indexCount();index++)if(indices.get(index)!=next.index(index))return false;
         for(int triangle=0;triangle<previous.triangleCount();triangle++){
             int vertex=next.index(triangle*3);
-            long material=tiles==null?(roughness==null?1:roughness.materialId(vertex,atlas))
+            long material=next.emissiveVertex(vertex)?tiles==null?0:tiles[vertex/4].emissiveMaterialId(next.layer)
+                :tiles==null?(roughness==null?1:roughness.materialId(vertex,atlas))
+                :next.displayOnly()?tiles[vertex/4].displayMaterial(next.layer)
                 :next.layer.translucent()?tiles[vertex/4].translucentShadowMaterial(vertices,vertex/4):terrainMaterial(next,tiles[vertex/4]);
-            if(materials.get(triangle)!=(next.emissiveVertex(vertex)?0:material))return false;
+            if(materials.get(triangle)!=material)return false;
         }
         return true;
     }
@@ -252,7 +254,7 @@ public final class MeshConverter {
                 long[] mixed=null;
                 for(int triangle=0;triangle<triangleCount;triangle++){
                     int vertex=indices.get(triangle*3);
-                    long material=mesh.emissiveVertex(vertex)?tiles!=null&&!mesh.cutout?tiles[vertex/4].emissiveMaterialId():0
+                    long material=mesh.emissiveVertex(vertex)?tiles!=null?tiles[vertex/4].emissiveMaterialId(mesh.layer):0
                             :tiles!=null?terrainMaterial(mesh,tiles[vertex/4])
                             :roughness==null?1:roughness.materialId(vertex,atlas);
                     if(triangle==0)firstMaterial=material;
@@ -279,6 +281,26 @@ public final class MeshConverter {
         var tiles=mesh.textured()?atlas.mapping(mesh):null;
         return decode(residentId,mesh.vertices(),mesh.vertexCount,mesh.indexCount(),mesh::index,1,
             tiles,mesh.layer.translucent(),mesh.frames(),mesh.vertexStride(),shared,mesh);
+    }
+    // A stained interface's extinction texture deliberately has unit alpha,
+    // whereas its original model has holes. Share the immutable channels and
+    // change only these triangles' bindings for the camera, never for shadows.
+    static MeshAsset cameraMaterials(TerrainMesh mesh,AtlasReader atlas,MeshAsset asset,long id){
+        if(!mesh.layer.translucent()||mesh.displayOnly()||atlas==null)return null;
+        var tiles=atlas.mapping(mesh);
+        long[] materials=null;
+        for(int triangle=0;triangle<asset.triangleCount();++triangle){
+            int vertex=mesh.index(triangle*3);var tile=tiles[vertex/4];
+            if(!tile.authoredOptical()||mesh.emissiveVertex(vertex))continue;
+            if(materials==null){materials=new long[asset.triangleCount()];asset.triangleMaterialIds().get(materials);}
+            materials[triangle]=tile.displayMaterial(mesh.layer);
+        }
+        return materials==null?null:asset.withAdoptedTriangleMaterials(id,materials);
+    }
+    static MeshAsset displayModel(TerrainMesh mesh,AtlasReader atlas,long id){
+        if(!mesh.displayOnly()||mesh.vertexStride()!=28)throw new IllegalArgumentException("Expected immutable display geometry");
+        return decode(id,mesh.vertices(),mesh.vertexCount,mesh.indexCount(),mesh::index,1,
+                atlas.mapping(mesh),true,mesh.frames(),28,null,mesh);
     }
     private static float opaqueTileUv(TerrainMesh mesh,AtlasReader.Tile tile,int vertex,int axis){
         float lower=axis==0?tile.u0:tile.v0,upper=axis==0?tile.u1:tile.v1;
@@ -339,11 +361,11 @@ public final class MeshConverter {
             if (indices.get(t * 3 + 1) / 4 != quad || indices.get(t * 3 + 2) / 4 != quad) {
                 throw new IllegalArgumentException("Cutout triangle crosses native sprite quads");
             }
-            materials[t]=terrain==null?tiles[quad].id:terrain.layer.translucent()
+            materials[t]=terrain==null?tiles[quad].id:terrain.displayOnly()?tiles[quad].displayMaterial(terrain.layer):terrain.layer.translucent()
                     ?tiles[quad].translucentShadowMaterial(v,quad):terrainMaterial(terrain,tiles[quad]);
         }
         if(terrain!=null&&terrain.hasEmissiveVertices())for(int t=0;t<materials.length;t++)
-            if(terrain.emissiveVertex(indices.get(t*3)))materials[t]=0;
+            if(terrain.emissiveVertex(indices.get(t*3)))materials[t]=tiles==null?0:tiles[indices.get(t*3)/4].emissiveMaterialId(terrain.layer);
         // All decoded channels were created here; the shared normal snapshot is immutable.
         return frames.adoptMeshViews(id,positions,uv,light,colors,shared==null?indices.asReadOnlyBuffer():indices,
                 sharedMaterials?shared.materials(indexCount/3):LongBuffer.wrap(materials).asReadOnlyBuffer());

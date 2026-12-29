@@ -60,11 +60,6 @@ abstract class FrameDeliveryMixin {
         CommandEncoderBackend encoder = mcvulkanrt$encoder;
         mcvulkanrt$color = null;
         mcvulkanrt$encoder = null;
-        if (!top.ceroxe.mcvulkanrt.bridge.TerrainBridge.allowDisplay()) {
-            try(var timing=StageTiming.render("diagnostic.pollGl")){StageTiming.afterFrame();}
-            ci.cancel();
-            return;
-        }
         if (color == null) {
             if(StageTiming.ENABLED)mcvulkanrt$swap=StageTiming.render("display.vanillaSwap");
             return;

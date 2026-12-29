@@ -7,11 +7,11 @@ import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.chunk.SectionMesh;
-import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
+import org.joml.Vector4fc;
 import top.ceroxe.rt.renderer.api.EnvironmentState;
 import top.ceroxe.rt.renderer.api.DistanceFogState;
 import top.ceroxe.rt.renderer.api.NativeLightingPlan;
@@ -27,26 +27,32 @@ public final class TerrainBridge {
     private static TerrainFrame frame;
     private static Object world;
     private static final List<TerrainFrame.Section> selected = new ArrayList<>();
+    private static final List<TerrainFrame.Section> worldDraws = new ArrayList<>();
     private static boolean worldPresented;
+    private static boolean worldDrawsComplete;
+    private static float[] worldFogColor;
     private static boolean opaqueReached;
     private static boolean tookOver;
     private static int missedStreak;
     private static long missedAfterTakeover;
     private static boolean resourceReloading;
-    /** True once RTXPT has composited lighting into this world render. Cleared on presentation failure. */
+    /** True only after the complete native color and depth have been committed. */
     public static boolean worldPresented(){return worldPresented;}
+    public static boolean nativeWorldPresented(){return worldPresented;}
     private static void clearPresentedWorld() {
         worldPresented = false;
         FrameGenerationInputs.invalidate();
     }
-    public static void afterOpaqueFeatures() { WorldAtmosphere.atmosphere(); }
+    public static void afterOpaqueFeatures() {
+        if(worldPresented)WorldAtmosphere.prepareNativePost(finalProjection);
+    }
     /** Number of unlit world frames after an initial take-over, excluding normal startup. */
     public static long missedAfterTakeover(){return missedAfterTakeover;}
-    public static void beginWorld(){worldPresented=false;opaqueReached=false;TerrainDiffuseReceiver.beginFrame();}
-    public static boolean writesDiffuseReceiver(){return !resourceReloading&&sink!=null&&frame!=null&&frame.complete()&&sink.requiresDiffuseMaterial(frame);}
-    public static boolean capturesVisibleSurface(){return sink!=null&&sink.capturesVisibleSurface();}
-    static boolean alignedLightingGrid(int width,int height){return sink!=null&&sink.alignedLightingGrid(width,height);}
-    static boolean hasOpticalReceivers(){return frame!=null&&!frame.optics().resident().isEmpty();}
+    public static void beginWorld(){worldPresented=false;opaqueReached=false;worldFogColor=null;}
+    public static void worldFogColor(Vector4fc color){
+        worldFogColor=new float[]{linearUnit(color.x()),linearUnit(color.y()),linearUnit(color.z()),color.w()};
+    }
+    private static float linearUnit(float s){return s<=.04045f?s/12.92f:(float)Math.pow((s+.055f)/1.055f,2.4);}
     private static boolean complete;
     private static Sink sink;
     private static Sink pendingShutdown;
@@ -59,25 +65,16 @@ public final class TerrainBridge {
 
     public interface Sink extends AutoCloseable {
         default void atlasesReady() {}
-        default boolean requiresDiffuseMaterial(TerrainFrame frame) { return false; }
-        default boolean alignedLightingGrid(int width,int height) { return false; }
-        default boolean capturesVisibleSurface() { return false; }
         default void warmup(int framebufferWidth,int framebufferHeight) {}
         default boolean reportWarmup() { return false; }
         default boolean startupReady() { return false; }
         default void resetWorld() { close(); }
-        default void prepare(TerrainFrame terrain,CameraFrame camera) {}
-        boolean render(TerrainFrame terrain, CameraFrame camera);
-        default void commitDisplay() {}
+        void prepareWorld(TerrainFrame terrain,CameraFrame camera,List<TerrainFrame.Section> drawn,float[] fogColor);
+        boolean presentWorld(TerrainFrame terrain,CameraFrame camera);
         default void shutdown(){close();}
         @Override void close();
     }
     private TerrainBridge() {}
-    public static boolean allowDisplay(){
-        if(sink==null)return true;
-        try{sink.commitDisplay();return true;}
-        catch(RuntimeException|LinkageError failure){stopFailedSink("display-commit",failure);return false;}
-    }
     public static void install(Sink value) { close(); sink = value; }
     public static void atlasesReady() {
         if(sink!=null)sink.atlasesReady();
@@ -109,7 +106,23 @@ public final class TerrainBridge {
         var f = state.cameraRenderState.fogData;
         var air = f.getData(AtmosphericMedium.KEY);
         boolean fogEnabled = FogRendererAccess.mcvulkanrt$fogEnabled();
-        fog = fogEnabled ? AtmosphericMedium.frameFog(f, air) : DistanceFogState.disabled();
+        if (top.ceroxe.mcvulkanrt.diagnostics.WorldFaultTrace.ENABLED) {
+            top.ceroxe.mcvulkanrt.diagnostics.WorldFaultTrace.log("fog.build", "camera=" + projectionSequence + " enabled=" + fogEnabled
+                    + " rain=" + rainAmount + " rainBrightness=" + sky.rainBrightness + " air=" + air + " "
+                    + top.ceroxe.mcvulkanrt.diagnostics.WorldFaultTrace.fog(f));
+        }
+        try {
+            fog = fogEnabled ? AtmosphericMedium.frameFog(f, air) : DistanceFogState.disabled();
+        } catch (RuntimeException failure) {
+            if (top.ceroxe.mcvulkanrt.diagnostics.WorldFaultTrace.ENABLED)
+                top.ceroxe.mcvulkanrt.diagnostics.WorldFaultTrace.log("fog.rejected", "camera=" + projectionSequence
+                        + " fogId=" + System.identityHashCode(f) + " error=" + failure);
+            throw failure;
+        }
+        if (top.ceroxe.mcvulkanrt.diagnostics.WorldFaultTrace.ENABLED)
+            top.ceroxe.mcvulkanrt.diagnostics.WorldFaultTrace.log("fog.accepted", "camera=" + projectionSequence
+                    + " fogId=" + System.identityHashCode(f) + " spherical=" + fog.sphericalStart() + "," + fog.sphericalEnd()
+                    + " cylindrical=" + fog.cylindricalStart() + "," + fog.cylindricalEnd() + " extinction=" + fog.exteriorExtinction());
         underwaterExterior = fogEnabled && air != null && air.underwater();
     }
     private static float clamp(float value) { return Math.clamp(value, 0f, 1f); }
@@ -131,62 +144,61 @@ public final class TerrainBridge {
                     state.viewRotationMatrix, state.pos.x, state.pos.y, state.pos.z);
         } catch (RuntimeException failure) { camera = null; }
     }
-    public static void beginSelection() { LiquidMedia.beginSelection(); selected.clear(); complete = true; frame = null; }
+    public static void beginSelection() {
+        selected.clear();worldDraws.clear();worldDrawsComplete=true;complete=true;frame=null;
+    }
     /** Vanilla already validated the GPU slice. The resident scene only needs visibility overrides. */
     public static void admitted(SectionMesh mesh,ChunkSectionLayer layer,SectionMesh.SectionDraw draw,
             net.minecraft.core.BlockPos origin,float visibility) {
-        if(layer!=ChunkSectionLayer.SOLID&&layer!=ChunkSectionLayer.CUTOUT)return;
-        if(!(mesh instanceof CompiledTerrain terrain)||!terrain.mcvulkanrt$complete()){complete=false;return;}
+        admitted(mesh,layer,draw,origin,visibility,true);
+    }
+    public static void admitted(SectionMesh mesh,ChunkSectionLayer layer,SectionMesh.SectionDraw draw,
+            net.minecraft.core.BlockPos origin,float visibility,boolean display) {
+        boolean primary=layer==ChunkSectionLayer.SOLID||layer==ChunkSectionLayer.CUTOUT;
+        if(!(mesh instanceof CompiledTerrain terrain)||!terrain.mcvulkanrt$complete()){
+            if(display)worldDrawsComplete=false;if(primary)complete=false;return;
+        }
         var cpuMesh=terrain.mcvulkanrt$mesh(layer);
-        if(cpuMesh==null||cpuMesh.indexCount()!=draw.indexCount()){complete=false;return;}
-        if(visibility!=1f)selected.add(cpuMesh.section(origin.getX(),origin.getY(),origin.getZ(),visibility));
+        if(cpuMesh==null||cpuMesh.displayIndexCount()!=draw.indexCount()){
+            if(display)worldDrawsComplete=false;if(primary)complete=false;return;
+        }
+        var section=cpuMesh.section(origin.getX(),origin.getY(),origin.getZ(),visibility);
+        if(display)worldDraws.add(section);
+        if(visibility!=1f)selected.add(section);
     }
     public static void endSelection() {
         try(var span=StageTiming.render("selection.residentFrame")){
             frame = OffscreenTerrain.residentFrame(++frameSequence,complete,selected);
             if(span!=null)span.units(frame.sections().size());
         }
-        try(var span=StageTiming.render("selection.latchDetail")){TerrainDiffuseReceiver.latchDetail();}
-        if(!resourceReloading&&frame.complete()&&camera!=null&&sink!=null&&Minecraft.getInstance().level==world&&world!=null) {
-            try(var span=StageTiming.render("selection.prepareInclusive")){sink.prepare(frame,camera);}
+        synchronizeWorld();
+        if(!resourceReloading&&frame!=null&&frame.complete()&&camera!=null&&sink!=null&&world!=null) {
+            try(var span=StageTiming.render("selection.prepareInclusive")){
+                if(worldDrawsComplete&&worldFogColor!=null)sink.prepareWorld(frame,camera,List.copyOf(worldDraws),worldFogColor);
+            }
             catch(RuntimeException|LinkageError failure){stopFailedSink("early-preparation",failure);}
         }
     }
-    public static void afterOpaque() {
-        try(var span=StageTiming.gl("cutout.end")){CutoutLayers.end();}
-        try{presentOpaque();}finally{try(var span=StageTiming.gl("cutout.recoverFinal")){CutoutLayers.recover();}}
+    private static void synchronizeWorld(){
+        var level=Minecraft.getInstance().level;
+        if(level==world)return;
+        boolean replacing=world!=null;
+        clearPresentedWorld();world=level;tookOver=false;missedStreak=0;
+        if(replacing){
+            frame=null;
+            if(sink!=null){sink.resetWorld();startupWarmup();}
+        }
     }
-    private static void presentOpaque(){
+    /** Called at the vanilla main pass entry, after sky, before any world geometry or depth copies. */
+    public static boolean tryNativeWorld(){
+        if(resourceReloading||sink==null||frame==null||!frame.complete()||camera==null||!worldDrawsComplete)return false;
         opaqueReached=true;
-        var client = Minecraft.getInstance();
-        if (client.level != world) {
-            boolean replacingExistingWorld=world!=null;
-            clearPresentedWorld();
-            world = client.level; frame = null; tookOver=false; missedStreak=0;
-            if (replacingExistingWorld&&sink != null) {
-                sink.resetWorld();
-                startupWarmup();
-            }
+        try{
+            worldPresented=sink.presentWorld(frame,camera);
+            return worldPresented;
+        }catch(RuntimeException|LinkageError problem){
+            stopFailedSink("world-color-depth",problem);return false;
         }
-        if (sink == null) return;
-        if (resourceReloading) { RenderStatus.waiting("等待资源与区块同步"); return; }
-        try {
-            if (frame == null || !frame.complete() || camera == null || client.level == null) {
-                if (!sink.reportWarmup()) RenderStatus.waiting("等待完整场景");
-                return;
-            }
-            WorldFrameCapture.scene("01-opaque-raster");
-            TerrainDiffuseReceiver.captureDiagnostics("01-opaque-raster");
-            worldPresented=sink.render(frame, camera);
-            try(var span=StageTiming.gl("cutout.recover")){CutoutLayers.recover();}
-            WorldFrameCapture.scene("02-rt-light");
-        }
-        catch (RuntimeException | LinkageError failure) {
-            stopFailedSink("presentation",failure);
-            return;
-        }
-        try(var span=StageTiming.gl("atmosphere.lightOpaqueTerrain")){WorldAtmosphere.lightOpaqueTerrain(finalProjection);}
-        WorldFrameCapture.scene("03-diffuse-fill");
     }
     /** Account for the final world even if the opaque pass never called the RT hook. */
     public static void endWorld() {
@@ -229,6 +241,7 @@ public final class TerrainBridge {
         resourceReloading = false;
         frame = null;
         selected.clear();
+        worldDraws.clear();
         startupWarmup();
         MCVulkanRTClient.LOG.info("RT_RESOURCE_HANDOFF: nativeGeometryInvalidated=true, automaticResume=true");
     }
@@ -246,18 +259,15 @@ public final class TerrainBridge {
         clearPresentedWorld();
         fog = DistanceFogState.disabled();
         underwaterExterior = false;
-        TerrainDiffuseReceiver.close();
-        WorldBounceField.close();
         LiquidMedia.close();
         retryShutdown();
         if (sink != null) sink.resetWorld();
-        frame = null; camera = null; finalProjection = null; world = null; selected.clear();
+        frame = null; camera = null; finalProjection = null; world = null; selected.clear();worldDraws.clear();worldFogColor=null;
         tookOver=false; missedStreak=0;
         RenderStatus.waiting("等待世界");
     }
     public static void close() {
         clearPresentedWorld();
-        TerrainDiffuseReceiver.close();
         LiquidMedia.close();
         retryShutdown();
         if (sink != null) { sink.close(); sink = null; }
@@ -267,8 +277,7 @@ public final class TerrainBridge {
         clientStarted = false;
         Throwable failure=null;
         if(sink!=null){pendingShutdown=sink;sink=null;}
-        for(Runnable release:new Runnable[]{TerrainDiffuseReceiver::close,DrySurfaceAtlas::close,
-                LabPbrAtlas::close,WorldBounceField::close,LiquidMedia::close,TerrainBridge::retryShutdown}){
+        for(Runnable release:new Runnable[]{DrySurfaceAtlas::close,LiquidMedia::close,TerrainBridge::retryShutdown}){
             try{release.run();}catch(RuntimeException|Error e){
                 if(failure==null)failure=e;else if(failure!=e)failure.addSuppressed(e);
             }

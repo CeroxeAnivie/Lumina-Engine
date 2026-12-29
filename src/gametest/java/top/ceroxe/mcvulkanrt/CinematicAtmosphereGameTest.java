@@ -62,7 +62,7 @@ final class CinematicAtmosphereGameTest {
             command(ctx,"time set 7500","weather rain");ctx.waitFor(c->c.level.getRainLevel(1)>.9f,1800);ctx.takeScreenshot("shore-rain");
             command(ctx,"weather clear","time set 11900","tp @a -633 58 236 90 -12");
             ctx.waitFor(c->c.player.isUnderWater(),240);ctx.waitTicks(15);ctx.takeScreenshot("submerged");
-            if(ctx.computeOnClient(c->top.ceroxe.mcvulkanrt.bridge.TerrainDiffuseReceiver.dryDetailActive())) throw new AssertionError("Dry material pass was active underwater");
+            if(!ctx.computeOnClient(c->top.ceroxe.mcvulkanrt.bridge.LiquidMedia.submerged() && top.ceroxe.mcvulkanrt.bridge.TerrainBridge.worldPresented())) throw new AssertionError("Missing submerged native world frame");
             MCVulkanRTClient.LOG.info("CINEMATIC_ATMOSPHERE_GAME_PASS");
         } finally { AcceptanceBenchmark.disconnectAcceptanceWorld(ctx); }
     }
@@ -117,7 +117,7 @@ final class CinematicAtmosphereGameTest {
         // This is the isolated 1122 copy. Build an entirely dry foreground with known lamp and stone positions.
         command(ctx,"fill -623 104 223 -599 104 248 minecraft:stone_bricks","fill -618 105 223 -618 110 248 minecraft:polished_andesite");
         for(int z=224;z<=248;z+=4) command(ctx,"setblock -617 107 "+z+" minecraft:shroomlight","setblock -612 105 "+z+" minecraft:lantern");
-        command(ctx,"tp @a -604 108 242 103 7");ctx.waitFor(c->top.ceroxe.mcvulkanrt.bridge.TerrainDiffuseReceiver.dryDetailActive(),360);
+        command(ctx,"tp @a -604 108 242 103 7");ctx.waitFor(c->nativeAirView(),360);
         ctx.waitTicks(35);ctx.takeScreenshot("lamp-row-night");
         command(ctx,"time set 1800","tp @a -614.5 106.3 238 143 32");ctx.waitTicks(24);ctx.takeScreenshot("stone-raking-light");
         // Disable only optical irradiance to exercise the terrain shader with a single attachment.
@@ -126,7 +126,7 @@ final class CinematicAtmosphereGameTest {
             command(ctx,"time set midnight","fill -618 105 239 -618 109 246 minecraft:red_concrete",
                     "fill -621 104 239 -610 104 246 minecraft:light_gray_concrete",
                     "setblock -617 107 243 minecraft:shroomlight","tp @a -614.5 107 243 90 25");
-            ctx.waitFor(c->top.ceroxe.mcvulkanrt.bridge.TerrainDiffuseReceiver.dryDetailActive(),360);
+            ctx.waitFor(c->nativeAirView(),360);
             ctx.waitTicks(25);
             var on=ctx.takeScreenshot("red-wall-fill-on");
             setting(ctx,RenderSettings.LOCAL_DIFFUSE_FILL,0);ctx.waitTicks(8);var off=ctx.takeScreenshot("red-wall-fill-off");
@@ -210,5 +210,8 @@ final class CinematicAtmosphereGameTest {
         var server=ctx.computeOnClient(Minecraft::getSingleplayerServer);
         var done=server.submit(()->{ for(String command:commands) server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),command); });
         ctx.waitFor(c->done.isDone(),240); done.join();
+    }
+    private static boolean nativeAirView(){
+        return top.ceroxe.mcvulkanrt.bridge.TerrainBridge.worldPresented() && !top.ceroxe.mcvulkanrt.bridge.LiquidMedia.submerged();
     }
 }

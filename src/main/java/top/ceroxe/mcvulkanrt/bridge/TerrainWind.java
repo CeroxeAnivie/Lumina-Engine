@@ -2,9 +2,21 @@ package top.ceroxe.mcvulkanrt.bridge;
 
 import java.util.BitSet;
 
-/** The raster's level-zero nearest wind field, from the same bytes it uploads. */
+/** CPU atlas weights and one phase snapshot for both views of the native scene. */
 public final class TerrainWind {
     private TerrainWind() {}
+
+    public static Frame currentFrame() {
+        if (!WorldAtmosphere.airView()) return Frame.STILL;
+        var weights = DrySurfaceAtlas.windWeights();
+        if (weights == null) return Frame.STILL;
+        var mc = net.minecraft.client.Minecraft.getInstance();
+        var level = mc.gameRenderer.gameRenderState().levelRenderState;
+        var eye = level.cameraRenderState.pos;
+        double ticks = level.gameTime + (double) mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);
+        double t = Boolean.getBoolean("mcvulkanrt.freezePlantWind") ? 30.0 : WeatherClock.PLANTS.time(ticks) * .05;
+        return new Frame(weights, eye.x, eye.y, eye.z, (float)(t*.91 % (2*Math.PI)), (float)(t*1.37 % (2*Math.PI)));
+    }
 
     public static final class Weights {
         private final int width,height;

@@ -19,12 +19,6 @@ abstract class WorldSolidMixin {
     private void lightAirBeforeTransparentSurfaces(CallbackInfo ci) {
         if (FeatureGeometry.worldFrame()) TerrainBridge.afterOpaqueFeatures();
     }
-    @Inject(method = "executeSolid", at = @At("HEAD"))
-    private void compositeTerrainBeforeFeatures(CallbackInfo ci) {
-        // LevelRenderer has drawn opaque terrain, and the RT gain describes those
-        // receivers only. Apply it before native features write their own color and depth.
-        if (FeatureGeometry.worldFrame()) TerrainBridge.afterOpaque();
-    }
     // MC 26.2's first translucent phase is the entity's textured ground shadow. It would
     // cover the already traced shadow with the old round blob. Other overlays stay native.
     @Redirect(method = "executeTranslucent", at = @At(value = "INVOKE",

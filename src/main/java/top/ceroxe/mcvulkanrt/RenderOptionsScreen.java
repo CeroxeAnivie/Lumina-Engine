@@ -57,8 +57,7 @@ public final class RenderOptionsScreen extends Screen {
     private Component text(String key) { return session.language.local(Component.translatable(key)); }
 
     private boolean showRestart() {
-        boolean restart = minecraft.options.isRestartRequiredToApplyVideoSettings() || RenderSettings.VANILLA_WATER.needsRestart()
-                || RenderSettings.COMPACT_LIGHTING.needsRestart();
+        boolean restart = minecraft.options.isRestartRequiredToApplyVideoSettings() || RenderSettings.VANILLA_WATER.needsRestart();
         if (themeFailed) view.message(text("mcvulkanrt.ui.themeError"), true);
         else view.message(restart ? text("options.restartRequired") : null);
         return restart || themeFailed;

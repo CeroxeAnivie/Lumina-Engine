@@ -76,7 +76,6 @@ final class OpticalCausticGameTest {
                 waitForTraces(context);
 
                 var presenter = context.computeOnClient(client -> PresenterTargets.find());
-                context.runOnClient(client -> OpticalDiagnostics.armReceiverTraceCapture("optical-caustic-baseline"));
                 waitForTraces(context);
                 var camera = context.computeOnClient(client -> TerrainBridge.cameraFrame());
                 var radiance = context.computeOnClient(client -> readIndirect(presenter.indirect));

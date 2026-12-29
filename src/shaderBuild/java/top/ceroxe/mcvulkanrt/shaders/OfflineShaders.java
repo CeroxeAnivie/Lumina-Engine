@@ -46,6 +46,11 @@ public final class OfflineShaders {
         try (var minecraft = new ZipFile(args[2])) {
             Path output = Path.of(args[1]);
             var build = new OfflineShaders(Path.of(args[0]), output, minecraft, compiler);
+            if(args[3].equals("resolve-trials")){
+                build.worldFog=Files.readString(output.resolve("fixtures/assets/minecraft/shaders/include/fog.glsl"),UTF_8);
+                build.resolveTrials();
+                return;
+            }
             if (args[3].equals("visible-surface")) {
                 build.shader("visible_surface_hint", "comp");
                 return;
@@ -55,6 +60,7 @@ public final class OfflineShaders {
                 build.worldFog = Files.readString(output.resolve("fixtures/assets/minecraft/shaders/include/fog.glsl"), UTF_8);
                 if (args[3].equals("lighting")) {
                     build.lightingReceivers();
+                    build.shader("cutout_recover","fsh",Map.of(),Set.of("CUTOUT_LAYERS"));
                     // receiver_fill imports surface_correspondence in these fragment stages only.
                     build.shader("terrain_fill_resolve", "fsh");
                     build.shader("dielectric_composite", "fsh", Map.of(), Set.of("TRANSMITTED_FILL"));
@@ -66,8 +72,14 @@ public final class OfflineShaders {
             clearOutput(output);
             if (args[3].equals("benchmark")) {
                 build.shader("shadow_reconstruct_before", "fsh");
-            } else {
+            } else if (args[3].equals("fixtures")) {
+                build.prepareFog();
+                build.referenceShaders();
+                return;
+            } else if (args[3].equals("main")) {
                 build.mainShaders();
+            } else {
+                throw new IllegalArgumentException("Unknown shader build mode: " + args[3]);
             }
             try (var files = Files.list(build.sources)) {
                 var unbuilt = files.filter(Files::isRegularFile).map(path -> path.getFileName().toString())
@@ -86,22 +98,33 @@ public final class OfflineShaders {
         }
     }
 
-    private void mainShaders() throws IOException {
-        // Vanilla's shader loader and the packaged diffuse-receiver variant must use the same include.
+    private void prepareFog() throws IOException {
         String vanillaFog = minecraftShader("include/fog.glsl");
         worldFog = requireReplace(vanillaFog, "float FogCloudsEnd;", "float FogCloudsEnd;\n    vec4 FogAirMedium;")
                 .replace("total_fog_value(", "vanilla_total_fog_value(").replace("apply_fog(", "vanilla_apply_fog(")
                 + '\n' + Files.readString(sources.resolve("display_color.glsl"), UTF_8)
                 + '\n' + Files.readString(sources.resolve("air_fog.glsl"), UTF_8);
+    }
+
+    private void mainShaders() throws IOException {
+        prepareFog();
         Path fogResource = output.resolve("fixtures/assets/minecraft/shaders/include/fog.glsl");
         Files.createDirectories(fogResource.getParent());
         Files.writeString(fogResource, worldFog, UTF_8);
         new OfflineWorldFog(this, minecraft, output, worldFog).build();
         shader("screenquad", "vsh");
+        shader("world_handoff", "vsh");
+        shader("world_handoff", "fsh");
+        shader("highlight_resolve", "vsh");
+        for (String stage : List.of("highlight_filter", "highlight_resolve", "highlight_add", "image_finish",
+                "print_resolve", "sensor_meter", "sensor_integrate", "sensor_latch", "sensor_columns", "sensor_finish", "photo_optics")) shader(stage, "fsh");
+        shader("frame_generation_motion", "comp");
+    }
+
+    private void referenceShaders() throws IOException {
         shader("cutout_tiles","vsh",Map.of(),Set.of("CUTOUT_LAYERS"));
         shader("cutout_recover","fsh",Map.of(),Set.of("CUTOUT_LAYERS"));
         shader("cutout_owner","fsh",Map.of(),Set.of("CUTOUT_LAYERS"));
-        shader("highlight_resolve", "vsh");
         shader("print_resolve", "fsh", Map.of(), Set.of("LOCAL_EXPOSURE"));
         shader("terrain_fill_resolve", "fsh");
         for (String stage : List.of("vsh","fsh")) {
@@ -119,8 +142,7 @@ public final class OfflineShaders {
                 shader("model_receiver",stage,Map.of("ALPHA_CUTOUT","0.1"),labFlags);
             }
         }
-        for (String stage : List.of("cloud_layer", "cloud_resolve", "diffuse_fill", "highlight_filter", "highlight_resolve", "highlight_add", "image_finish")) shader(stage, "fsh");
-        for (String stage : List.of("print_resolve", "sensor_meter", "sensor_integrate", "sensor_latch", "sensor_columns", "sensor_finish", "photo_optics")) shader(stage, "fsh");
+        for (String stage : List.of("cloud_layer", "cloud_resolve", "diffuse_fill")) shader(stage, "fsh");
         WeatherAtlas.write(output.resolve("assets/mcvulkanrt/textures/environment/weather.png"));
         shader("liquid_interior", "fsh");
         shader("liquid_composite", "fsh");
@@ -133,7 +155,6 @@ public final class OfflineShaders {
             shader("dielectric_composite",stage,Map.of(),Set.of("WATER_PATH_TRACE","GLASS_AIR"));
             shader("dielectric_composite",stage,Map.of(),Set.of("WATER_PATH_TRACE","TRANSMITTED_FILL"));
         }
-        shader("frame_generation_motion", "comp");
         lightingReceivers();
         for (var batch : List.<Map<String, String>>of(Map.of(),
                 Map.of("BATCH_SECTIONS", Integer.toString(DisplayShaderLayout.LIQUID_BATCH_SECTIONS)))) {
@@ -175,6 +196,21 @@ public final class OfflineShaders {
             for (var flags : List.of(Set.of("RECEIVER_OWNER", "CUTOUT_LAYERS"),
                     Set.of("RECEIVER_OWNER", "CUTOUT_LAYERS", "DRY_RELIEF"))) {
                 shader("terrain_diffuse_receiver", stage, Map.of("ALPHA_CUTOUT", "0.5"), flags);
+            }
+        }
+    }
+
+    // Never packaged by the normal build. Independent masks, plus their instrumented twins.
+    private void resolveTrials() throws IOException {
+        for(int trial:new int[]{1,2,4,7,8,9,10,12,15}){
+            String code=Integer.toString(trial);
+            shader("optical_receiver","fsh",Map.of("RESOLVE_TRIAL",code),Set.of("CONTINUOUS_SHEET","RECEIVER_IDENTITY"));
+            for(int mask=0;mask<4;mask++){
+                var defs=new HashMap<>(Map.of("FLOAT_GAIN","1","DEBUG_SPECULAR","0","OPTICAL_DIFFUSE","1",
+                        "DIRECTIONAL_SPECULAR",bit(mask,0),"SUN_PENUMBRA",bit(mask,1),"RESOLVE_TRIAL",code));
+                shader("terrain_shadow","fsh",defs,Set.of("CONTINUOUS_SHEET","RECEIVER_IDENTITY"));
+                shader("terrain_shadow","fsh",defs,Set.of("CONTINUOUS_SHEET","RECEIVER_IDENTITY","CUTOUT_WITNESSES"));
+                shader("terrain_shadow","fsh",defs,Set.of("RECEIVER_IDENTITY","CUTOUT_LAYERS"));
             }
         }
     }
@@ -255,7 +291,7 @@ public final class OfflineShaders {
             source=VERSION.matcher(source).replaceFirst("$0#extension GL_ARB_fragment_shader_interlock : require\n"
                     + "layout(pixel_interlock_unordered) in;\n");
         compile("gl", name, stage, openGlSource(name, stage, source), defines, flags);
-        if (!stage.equals("comp") && !flags.contains("CUTOUT_LAYERS") && !flags.contains("CUTOUT_WITNESSES")) {
+        if (!name.equals("world_handoff") && !stage.equals("comp") && !flags.contains("CUTOUT_LAYERS") && !flags.contains("CUTOUT_WITNESSES")) {
             compile("vk", name, stage, VERSION.matcher(source).replaceFirst("#version 450\n"), defines, flags);
         }
     }

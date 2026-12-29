@@ -36,12 +36,20 @@ public final class OpticalFallbackMesh {
     }
 
     private final Draw[] layers;
+    private final TerrainMesh[] display=new TerrainMesh[CompiledTerrain.LAYER_COUNT];
 
     private OpticalFallbackMesh(Draw[] layers) { this.layers = layers; }
 
     public boolean isEmpty() { return layers.length == 0; }
 
     Draw layer(ChunkSectionLayer layer) { return layers[layer.ordinal()]; }
+    TerrainMesh display(ChunkSectionLayer layer){
+        var draw=layer(layer);
+        if(draw==null)return null;
+        int slot=layer.ordinal();
+        if(display[slot]==null)display[slot]=TerrainMesh.displayModel(draw,layer);
+        return display[slot];
+    }
 
     public static OpticalFallbackMesh capture(SectionCompiler.Results results) {
         if (results.renderedLayers.isEmpty()) return EMPTY;

@@ -55,7 +55,7 @@ loom.runs.configureEach {
                   'disableDielectricRefinement', 'disableLiquidMedia', 'disableLiquidBatching',
                   'disableLiquidSurface', 'disableShadowMotion', 'disableShadowReconstruction',
                   'disableEarlyRtSubmit', 'disableStagedBufferReuse', 'featureGeometryDisabled', 'vanillaWater',
-                  'visibleSurfaceShadow', 'debugWaterPhotonPath', 'debugReceiverTrace', 'capturePhotonOnly',
+                   'debugWaterPhotonPath', 'capturePhotonOnly',
                   'stageTiming', 'stageGlTiming', 'nativeGpuTiming']) {
         def selected = launchToggle(flag)
         if (selected != null) vmArg "-Dmcvulkanrt.${flag}=${selected}"
@@ -229,6 +229,16 @@ def registerShaders = { taskName, shaders, output, mode ->
     }
 }
 def compileShaders = registerShaders('compileDisplayShaders', shaderSources, compiledShaders, 'main')
+// Historical GPU regression inputs must never enter the mod or its startup linker.
+def fixtureSources = layout.buildDirectory.dir('generated/mcvulkanrt-shaders/fixture-sources')
+def collectFixtures = tasks.register('collectShaderFixtures', Sync) {
+    from(shaderSources) { exclude 'print_resolve.fsh' }
+    from('src/test/shaders')
+    into(fixtureSources)
+}
+def compileFixtures = registerShaders('compileShaderFixtures', fixtureSources.get(),
+        layout.buildDirectory.dir('generated/mcvulkanrt-shaders/test'), 'fixtures')
+compileFixtures.configure { dependsOn collectFixtures }
 def compiledBenchmarkShader = layout.buildDirectory.dir('generated/mcvulkanrt-shaders/gametest')
 def compileBenchmarkShader = registerShaders('compileBenchmarkShader',
         layout.projectDirectory.dir('src/gametest/resources/assets/mcvulkanrt/shaders/core'), compiledBenchmarkShader, 'benchmark')
@@ -275,7 +285,8 @@ tasks.named('processGametestResources') {
 tasks.named('processTestResources') {
     dependsOn compileShaders
     from(compiledShaders.map { it.dir('fixtures') })
-    from('src/main/resources') { include 'assets/mcvulkanrt/shaders/core/**' }
+    from(compileFixtures) { exclude 'fixtures/**' }
+    from(collectFixtures) { into 'assets/mcvulkanrt/shaders/core' }
 }
 test {
     maxHeapSize = '512m'
@@ -284,7 +295,7 @@ test {
 }
 tasks.register('unifiedLightingGpuTest', Test) {
     group = 'verification'
-    description = 'Run packaged display shader receiver, motion and cutout regressions on a local OpenGL GPU'
+    description = 'Run isolated reference shader regressions on a local OpenGL GPU'
     dependsOn tasks.named('testClasses')
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath

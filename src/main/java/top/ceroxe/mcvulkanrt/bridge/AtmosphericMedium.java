@@ -16,6 +16,12 @@ import top.ceroxe.rt.renderer.api.DistanceFogState;
 public record AtmosphericMedium(float extinction, float red, float green, float blue, boolean underwater) {
     public static final RenderStateDataKey<AtmosphericMedium> KEY = RenderStateDataKey.create(() -> "MCVulkanRT exterior air");
 
+    // Only the rain interpolator uses this step. Vanilla multiplies it by 0.2;
+    // a longer step overshoots, and repeated >10-tick frames amplify the error.
+    public static float rainStepTicks(float ticks) {
+        return ticks > 0 ? Math.min(ticks, 5f) : 0f;
+    }
+
     public static boolean samplesAir(FogEnvironment selected, boolean bossFog) {
         return !bossFog && (selected instanceof AtmosphericFogEnvironment || selected instanceof WaterFogEnvironment);
     }

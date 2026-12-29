@@ -54,10 +54,10 @@ final class WorldBounceGameTest {
                 var camera=c.gameRenderer.gameRenderState().levelRenderState.cameraRenderState;
                 var block=camera.blockPos;
                 var floor=new net.minecraft.core.BlockPos(-607,105,239);
-                MCVulkanRTClient.LOG.info("RAIN_FILM_FRAME eye={} rain={} precipitation={} floorSky={} film={} detail={} rt={}",
+                MCVulkanRTClient.LOG.info("RAIN_FILM_FRAME eye={} rain={} precipitation={} floorSky={} film={} medium={} rt={}",
                         camera.pos,c.level.getRainLevel(1),c.level.getPrecipitationAt(block),
                         c.level.getBrightness(net.minecraft.world.level.LightLayer.SKY,floor),RenderSettings.RAIN_SURFACE_FILM.enabled(),
-                        top.ceroxe.mcvulkanrt.bridge.TerrainDiffuseReceiver.dryDetailActive(),top.ceroxe.mcvulkanrt.bridge.TerrainBridge.worldPresented());
+                        top.ceroxe.mcvulkanrt.bridge.LiquidMedia.profile(),top.ceroxe.mcvulkanrt.bridge.TerrainBridge.worldPresented());
             });
             var on=ctx.takeScreenshot("rain-film-on");
             double affected=differingFloorPixels(on,off);

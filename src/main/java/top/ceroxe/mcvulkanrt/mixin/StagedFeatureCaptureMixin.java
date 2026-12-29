@@ -16,6 +16,12 @@ import top.ceroxe.mcvulkanrt.bridge.*;
 abstract class StagedFeatureCaptureMixin {
     @Shadow private BufferBuilder lastVertexBuilder;
     @Unique private BufferBuilder mcvulkanrt$flushing;
+    // Vanilla executeGroup accepts a null ExecuteInfo for an empty draw. Keep
+    // the original staging lifetime and all feature cleanup/overlay phases.
+    @Inject(method="getExecuteInfo",at=@At("HEAD"),cancellable=true)
+    private void replacedWorldGeometry(StagedVertexBuffer.Draw draw,CallbackInfoReturnable<StagedVertexBuffer.ExecuteInfo> result){
+        if(FeatureGeometry.replacesDraw(draw))result.setReturnValue(null);
+    }
     @Inject(method = "getVertexBuilder", at = @At("RETURN"))
     private void track(StagedVertexBuffer.Draw draw, CallbackInfoReturnable<VertexConsumer> cir) {
         RigidFeatureCapture.track(cir.getReturnValue(), ((FeatureDraw)draw).mcvulkanrt$renderType());

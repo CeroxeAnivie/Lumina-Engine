@@ -39,14 +39,6 @@ class LabPbrTest {
         assertEquals(0xff808080,SurfaceRoughness.emission(-1,127));
         assertEquals(0xff373737,SurfaceRoughness.emission(0xff808080,254));
     }
-    @Test void mipReductionKeepsDominantClassesSeparate(){
-        var pixels=java.nio.ByteBuffer.allocate(16);
-        pixels.putInt(0x00e640ff).putInt(0x0ae74100).putInt(0x14e74302).putInt(0x1ee74504).flip();
-        LabPbrAtlas.reduce(pixels,2,2,true);
-        assertEquals(4,pixels.remaining());assertEquals(0x0fe74302,pixels.getInt());
-        assertEquals(15,LabPbr.reduceCode(1,10,230,20,231));
-        assertEquals(255,LabPbr.reduceCode(3,255,255,0,254));
-    }
     @Test void normalOnlyRescalesAndSurvivesBrokenSpecular()throws Exception{
         png("_n",1,0x1180abbc);Files.writeString(dir.resolve("assets/other/textures/custom/panel_s.png"),"not an image");
         try(var packs=packs()){
@@ -89,8 +81,10 @@ class LabPbrTest {
                 var sheet=LabPbr.sidecar(resources,BASE,w,w,null,false,null);
                 assertArrayEquals(rgb.getRGB(0,0,2*w,w,null,0,2*w),sheet.data);
                 var bytes=new byte[w*w*4];
-                assertEquals(0,sheet.writeNormal(bytes,w,w,sheet.state(0)));
-                assertEquals(0,sheet.writeNormal(bytes,w,w,sheet.state(1)));
+                for(int frame=0;frame<2;frame++){
+                    sheet.writeNormal(bytes,w,w,sheet.state(frame));
+                    for(int i=3;i<bytes.length;i+=4)assertEquals(255,bytes[i]&255);
+                }
             }
         }
     }
@@ -113,23 +107,26 @@ class LabPbrTest {
         try(var resources=packs()){
             var sheet=LabPbr.sidecar(resources,BASE,8,8,null,false,null);
             assertArrayEquals(field,sheet.data);
-            var rgba=new byte[256];assertEquals(55,sheet.writeNormal(rgba,8,8,0));
+            var rgba=new byte[256];sheet.writeNormal(rgba,8,8,0);
+            for(int i=0;i<field.length;i++)assertEquals(field[i]>>>24,rgba[4*i+3]&255);
             assertArrayEquals(bytes(SurfaceRoughness.read(resources,BASE,8,8,40,null).normal()),rgba);
         }
     }
-    @Test void heightBoundFollowsActualAnimationFrameAndCrop()throws Exception{
+    @Test void authoredHeightFollowsActualAnimationFrameAndCrop()throws Exception{
         int[] p=new int[32];Arrays.fill(p,0xff8080ff);p[7]=0x808080ff;
         var file=png("_n",8,p);
         Files.writeString(Path.of(file+".mcmeta"),"{\"animation\":{\"width\":4,\"height\":4}}");
         try(var resources=packs()){
             var sheet=LabPbr.sidecar(resources,BASE,4,4,null,false,null);
             var buf=new byte[64];
-            assertEquals(0,sheet.writeNormal(buf,4,4,sheet.state(0)));
-            assertEquals(127,sheet.writeNormal(buf,4,4,sheet.state(1)));
-            assertEquals(0,sheet.writeNormal(buf,4,4,sheet.state(2)));
+            for(int frame=0;frame<3;frame++){
+                sheet.writeNormal(buf,4,4,sheet.state(frame));
+                for(int i=0;i<16;i++)assertEquals(frame==1&&i==3?128:255,buf[4*i+3]&255);
+            }
             var crop=new MaterialSource(BASE,new net.minecraft.client.renderer.texture.atlas.sources.Unstitcher.Region(BASE,0,0,4,4),8,4);
             var region=LabPbr.sidecar(resources,BASE.withPath("textures/part.png"),4,4,null,false,crop);
-            assertEquals(0,region.writeNormal(buf,4,4,0));
+            region.writeNormal(buf,4,4,0);
+            for(int i=3;i<buf.length;i+=4)assertEquals(255,buf[i]&255);
         }
     }
     @Test void rgbAndOpaqueRgbaHaveIdenticalUnmodifiedNormalsForRayTracing()throws Exception{

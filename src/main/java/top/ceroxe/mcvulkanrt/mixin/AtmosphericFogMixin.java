@@ -27,6 +27,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import top.ceroxe.mcvulkanrt.RenderControl;
 import top.ceroxe.mcvulkanrt.RenderStatus;
 import top.ceroxe.mcvulkanrt.bridge.AtmosphericMedium;
+import top.ceroxe.mcvulkanrt.diagnostics.WorldFaultTrace;
 
 @Mixin(FogRenderer.class)
 abstract class AtmosphericFogMixin {
@@ -49,6 +50,12 @@ abstract class AtmosphericFogMixin {
             float distanceBlocks, DeltaTracker delta, Operation<Void> setup, @Local(argsOnly = true) int distanceChunks,
             @Local(argsOnly = true) float darken) {
         setup.call(selected, cameraFog, camera, level, distanceBlocks, delta);
+        if (WorldFaultTrace.ENABLED) WorldFaultTrace.log("fog.setup", WorldFaultTrace.fog(cameraFog)
+                + " env=" + selected.getClass().getSimpleName() + " envId=" + System.identityHashCode(selected)
+                + " eye=" + camera.position() + " distance=" + distanceBlocks + " ticks=" + delta.getGameTimeDeltaTicks()
+                + " rain=" + level.getRainLevel(delta.getGameTimeDeltaPartialTick(false))
+                + " thunder=" + level.getThunderLevel(delta.getGameTimeDeltaPartialTick(false))
+                + " enabled=" + fogEnabled + " mode=" + RenderStatus.current().mode());
         if (!fogEnabled || RenderControl.disabled() || RenderStatus.current().mode() != RenderStatus.Mode.ACTIVE
                 || !AtmosphericMedium.samplesAir(selected, Minecraft.getInstance().gui.hud.getBossOverlay().shouldCreateWorldFog())) return;
         FogData air = cameraFog;
@@ -72,6 +79,10 @@ abstract class AtmosphericFogMixin {
         float skyAccess=!underwater && top.ceroxe.mcvulkanrt.RenderSettings.CINEMATIC_ATMOSPHERE.enabled()
                 ? AtmosphericMedium.skyAccess(level,camera.position(),mcvulkanrt$skyCell) : 1;
         var medium = AtmosphericMedium.sample(air, underwater, skyAccess);
+        if (WorldFaultTrace.ENABLED) WorldFaultTrace.log("fog.sample", WorldFaultTrace.fog(air)
+                + " cameraFogId=" + System.identityHashCode(cameraFog) + " underwater=" + underwater
+                + " skyAccess=" + skyAccess + " halfDistance=" + (((double) air.environmentalStart + air.environmentalEnd) * .5)
+                + " medium=" + medium);
         if (medium != null) cameraFog.setData(AtmosphericMedium.KEY, medium);
     }
 

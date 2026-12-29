@@ -1,23 +1,15 @@
 package top.ceroxe.mcvulkanrt.bridge;
 
-import com.mojang.blaze3d.GpuFormat;
-import com.mojang.blaze3d.platform.NativeImage;
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.textures.*;
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.resources.Identifier;
-import net.minecraft.server.packs.resources.ResourceManager;
-import org.lwjgl.system.MemoryUtil;
 import top.ceroxe.mcvulkanrt.MCVulkanRTClient;
 import top.ceroxe.mcvulkanrt.mixin.TextureAtlasAccessor;
 
-/** A bounded, independently packed relief field aligned to the installed block atlas. No per-chunk material lookup. */
+/** CPU-only lookup of the installed plant sprites; no companion GL material target. */
 final class DrySurfaceAtlas {
     private static final int MAX_EDGE=2048;
     private record Tile(Identifier id,int x,int y,int w,int h,int padding,boolean animated) {}
@@ -25,8 +17,6 @@ final class DrySurfaceAtlas {
     private static CompletableFuture<Pixels> pending;
     private static TextureAtlas source;
     private static boolean requested;
-    private static GpuTexture texture;
-    private static GpuTextureView view;
     private static TerrainWind.Weights windWeights;
     private static volatile long generation;
     private DrySurfaceAtlas() {}
@@ -38,37 +28,27 @@ final class DrySurfaceAtlas {
         requested=true; long id=generation;
         int w=atlas.getTexture().getWidth(0), h=atlas.getTexture().getHeight(0);
         var tiles=new ArrayList<Tile>();
-        var resources=Minecraft.getInstance().getResourceManager();
         for(var sprite:((TextureAtlasAccessor)atlas).mcvulkanrt$sprites()) {
             var s=sprite.contents(); String path=s.name().getPath();
-            // Transparent ice shares its optical path with glass; solid ice is an opaque receiver.
-            if(!path.startsWith("block/") || path.contains("water") || path.contains("glass") || path.endsWith("/ice") || path.contains("/frosted_ice_") || path.contains("lava")) continue;
-            // Preserve wind vertex weights, but never derive finish or relief from a pack's albedo.
-            if(!stalk(path)&&(LabPbrAtlas.contains(s)||!MaterialSource.vanilla(resources,SurfaceRoughness.spriteTexture(s.name()),s)))continue;
+            if(!path.startsWith("block/") || !stalk(path))continue;
             // getX/Y is the allocation origin; the sprite sampled by terrain begins after its mip border.
             int x=Math.round(sprite.getU0()*w),y=Math.round(sprite.getV0()*h);
             tiles.add(new Tile(s.name(),x,y,s.width(),s.height(),x-sprite.getX(),s.isAnimated()));
         }
-        pending=CompletableFuture.supplyAsync(()->build(resources,tiles,w,h,id));
+        pending=CompletableFuture.supplyAsync(()->build(tiles,w,h,id));
     }
     static boolean stalk(String path){
         return path.endsWith("/fern")||path.endsWith("/short_grass")||path.endsWith("/tall_grass_top")||path.endsWith("/large_fern_top")
                 ||path.endsWith("/tall_grass_bottom")||path.endsWith("/large_fern_bottom");
     }
-    private static Pixels build(ResourceManager resources,List<Tile> tiles,int w,int h,long generationId) {
+    private static Pixels build(List<Tile> tiles,int w,int h,long generationId) {
         int scale=1; while(Math.ceilDiv(Math.max(w,h),scale)>MAX_EDGE) scale*=2;
         int aw=Math.ceilDiv(w,scale),ah=Math.ceilDiv(h,scale); byte[] out=null;
         for(var tile:tiles) {
             if(generationId!=generation) return null;
             int tw=tile.w/scale,th=tile.h/scale;
             if(tw<4 || th<4 || (tile.x|tile.y|tile.w|tile.h)%scale!=0) continue;
-            var base=SurfaceRoughness.spriteTexture(tile.id); String path=tile.id.getPath();
-            var ore=OreVeins.forSprite(tile.id);
-            var frozen=tile.id.getNamespace().equals("minecraft")?FrozenSurface.forName(path.substring("block/".length())):FrozenSurface.NONE;
-            var family=SurfaceFamily.sprite(tile.id);
-            // Unknown/modded sprites keep the authored/flat route. Do not apply an inferred lobe
-            // to a normal-mapped relief surface, leaf animation, or a luminous silhouette.
-            int finish=tile.id.getNamespace().equals("minecraft") && SurfaceFamily.classified(path.substring(6))?family.rasterLayer():0;
+            String path=tile.id.getPath();
             if(stalk(path)){
                 // Only vertex wind weights; no need to open the albedo or synthesize normals.
                 if(tile.padding<scale||tile.animated)continue;
@@ -83,102 +63,24 @@ final class DrySurfaceAtlas {
                 }
                 continue;
             }
-            if(resources.getResource(SurfaceRoughness.normalTexture(base)).isPresent()||resources.getResource(SurfaceRoughness.specularTexture(base)).isPresent())continue;
-            boolean leaf=family==SurfaceFamily.LEAF || path.endsWith("_leaves");
-            if(ore==OreVeins.LUMINOUS_SPRITE)finish=0;
-            if(tile.animated){
-                // A flipbook shares its macro finish across frames, but not its texel normals.
-                // Do not freeze the first frame's relief or interfere with animated media/emitters.
-                if(finish==0 || ore!=OreVeins.NONE)continue;
-                if(out==null)out=new byte[Math.multiplyExact(Math.multiplyExact(aw,ah),4)];
-                for(int y=0;y<th;y++)for(int x=0;x<tw;x++){
-                    int off=((tile.y/scale+y)*aw+tile.x/scale+x)*4;
-                    out[off]=out[off+1]=(byte)128;out[off+2]=(byte)finish;
-                    out[off+3]=(byte)surfaceDetail(finish,0,128);
-                }
-                continue;
-            }
-            boolean natural=leaf || family.relief>0;
-            if(!natural && ore==OreVeins.NONE && frozen==FrozenSurface.NONE && finish==0) continue;
-            var resource=resources.getResource(base);
-            if(resource.isEmpty()) continue;
-            try(var input=resource.get().open();var image=NativeImage.read(input)) {
-                if(image.getWidth()!=tile.w || image.getHeight()!=tile.h) continue;
-                var oreImage=image;
-                boolean classify=ore!=OreVeins.NONE;
-                if(out==null) out=new byte[Math.multiplyExact(Math.multiplyExact(aw,ah),4)];
-                for(int y=0;y<th;y++)for(int x=0;x<tw;x++) {
-                    int ix=x*scale+scale/2,iy=y*scale+scale/2;
-                    int off=((tile.y/scale+y)*aw+tile.x/scale+x)*4;
-                    int height;
-                    {
-                        float slope=family.relief>0?family.relief:.36f;
-                        float dx=(luma(image,ix+scale,iy)-luma(image,ix-scale,iy))*slope,dy=(luma(image,ix,iy+scale)-luma(image,ix,iy-scale))*slope;
-                        out[off]=(byte)Math.round(128-dx);out[off+1]=(byte)Math.round(128+dy);
-                        // Only stone, mineral matrices and carved wood warrant a parallax march. Other
-                        // substrates use the baked normal without extra texture reads at close range.
-                        height=family==SurfaceFamily.ROCK || family==SurfaceFamily.MINERAL_MATRIX || family==SurfaceFamily.WOOD
-                                ?Math.round(184+luma(image,ix,iy)*.26f):255;
-                    }
-                    // B=0 is the absence of a surface. The remaining bits bound ray travel before another sprite.
-                    int edge=Math.max(0,Math.min(Math.min(x,tw-1-x),Math.min(y,th-1-y)));
-                    if(frozen!=FrozenSurface.NONE || finish!=0) {
-                        int response=finish!=0?finish:frozen.layer;
-                        // A vein and its rock share a sprite, not a finish or emissive response.
-                        if(classify && ore.mineral(oreImage.getPixel(ix,iy)))response=243;
-                        out[off+2]=(byte)response;
-                        // Signed local contrast around this texel, not the darkness of its pigment.
-                        // Filter it out with the normal when the texture stops resolving on screen.
-                        float cavity=luma(image,ix,iy)-.25f*(luma(image,ix-scale,iy)+luma(image,ix+scale,iy)+luma(image,ix,iy-scale)+luma(image,ix,iy+scale));
-                        out[off+3]=(byte)surfaceDetail(response,edge,Math.clamp(Math.round(128+2*cavity),0,255));
-                    } else if(ore==OreVeins.LUMINOUS_SPRITE) {
-                        // 64 has zero border distance and is not a relief layer. Let the already
-                        // filtered colour/alpha sprite describe its silhouette at every mip level.
-                        out[off+2]=64;
-                        if(path.equals("block/glow_lichen"))out[off+3]=(byte)255;
-                    } else {
-                        // Bit 6 in solid tiles marks the mineral, not its stone matrix. 63 texels of
-                        // border clearance is already far beyond the shader's maximum displacement.
-                        int tag=leaf?128:classify && ore.mineral(oreImage.getPixel(ix,iy))?64:0;
-                        out[off+2]=(byte)(tag|1+Math.min(leaf?100:62,edge));out[off+3]=(byte)height;
-                    }
-                }
-            } catch(IOException e) { if(generationId==generation) MCVulkanRTClient.LOG.warn("Could not decode dry surface map: sprite={}",tile.id,e); }
         }
-        return out==null?new Pixels(1,1,new byte[4]):new Pixels(aw,ah,out);
+        return out==null?null:new Pixels(aw,ah,out);
     }
-    // Carved substrates reserve the upper nibble for a safe shift distance in atlas texels.
+
     static int surfaceDetail(int layer,int edge,int localHeight){
         return layer==231 || layer==235 || layer==243 ? Math.min(edge,15)<<4 | localHeight>>4 : localHeight;
     }
-    private static float luma(NativeImage im,int x,int y) {
-        int c=im.getPixel(Math.clamp(x,0,im.getWidth()-1),Math.clamp(y,0,im.getHeight()-1));
-        return ((c>>16&255)*54+(c>>8&255)*183+(c&255)*19)/256f;
-    }
-    static GpuTextureView ready() {
+    static TerrainWind.Weights windWeights() {
         if(source!=null && !requested)request(source);
-        if(pending==null || !pending.isDone())return view;
+        if(pending==null || !pending.isDone())return windWeights;
         var job=pending;pending=null;Pixels pixels;
         try {pixels=job.join();}catch(CompletionException e){MCVulkanRTClient.LOG.error("Dry surface field failed to build; using flat materials",e.getCause());return null;}
         if(pixels==null)return null;
-        var weights=TerrainWind.Weights.fromAtlas(pixels.w,pixels.h,pixels.rgba);
-        var dev=RenderSystem.getDevice();
-        var uploadedTexture=dev.createTexture(()->"MCVulkanRT dry surface field",GpuTexture.USAGE_COPY_DST|GpuTexture.USAGE_TEXTURE_BINDING,
-                GpuFormat.RGBA8_UNORM,pixels.w,pixels.h,1,1);
-        try{
-            var staging=MemoryUtil.memAlloc(pixels.rgba.length);
-            try {staging.put(pixels.rgba).flip();dev.createCommandEncoder().writeToTexture(uploadedTexture,staging,0,0,0,0,pixels.w,pixels.h);}
-            finally {MemoryUtil.memFree(staging);}
-            var uploaded=dev.createTextureView(uploadedTexture);
-            texture=uploadedTexture;windWeights=weights;
-            return view=uploaded;
-        }catch(RuntimeException|Error failure){uploadedTexture.close();throw failure;}
+        return windWeights=TerrainWind.Weights.fromAtlas(pixels.w,pixels.h,pixels.rgba);
     }
-    static TerrainWind.Weights windWeights(){return windWeights;}
     static void suspend() {
         if(!requested)return;
         generation++;requested=false;pending=null;windWeights=null;
-        if(view!=null){view.close();view=null;}if(texture!=null){texture.close();texture=null;}
     }
     static void close() {suspend();source=null;}
 }

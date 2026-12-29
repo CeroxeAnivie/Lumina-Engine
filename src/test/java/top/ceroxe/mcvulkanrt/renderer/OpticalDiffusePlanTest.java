@@ -7,10 +7,8 @@ import top.ceroxe.mcvulkanrt.bridge.TerrainFrame;
 import top.ceroxe.rt.renderer.api.EnvironmentState;
 import top.ceroxe.rt.renderer.api.Medium;
 import top.ceroxe.rt.renderer.api.NativeLightingPlan;
-import top.ceroxe.mcvulkanrt.shaders.DisplayShaderLayout;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static top.ceroxe.rt.renderer.api.NativeLightingPlan.Encoding.COMPACT_RESPONSE_UNORM8;
 import static top.ceroxe.rt.renderer.api.NativeLightingPlan.Encoding.HDR_FLOAT16;
 import static top.ceroxe.rt.renderer.api.NativeLightingPlan.Signal.DIELECTRIC_RADIANCE;
 import static top.ceroxe.rt.renderer.api.NativeLightingPlan.Signal.DIELECTRIC_REFINEMENT;
@@ -19,64 +17,39 @@ import static top.ceroxe.rt.renderer.api.NativeLightingPlan.Signal.INDIRECT_DIFF
 import static top.ceroxe.rt.renderer.api.NativeLightingPlan.Signal.NORMAL_DISTANCE;
 
 class OpticalDiffusePlanTest {
-    @Test void optionalBounceUsesOneGuidedUnitAlbedoPacketWithOrWithoutMedia() {
-        for(boolean medium:new boolean[]{false,true}){
-            var plan=TerrainRenderer.directPlan(33,25,131,97,EnvironmentState.neutral(),null,0,medium,medium,HDR_FLOAT16,2);
+    @Test void worldPlanKeepsGeometryAndHdrForAllDisplayGrids() {
+        for (int width : new int[]{2560,1280,854,640,37}) {
+            var plan=TerrainRenderer.worldPlan(width,747,EnvironmentState.neutral(),null,0,0,false,false,false);
+            assertEquals(width,plan.width());
+            assertEquals(747,plan.height());
+            assertEquals(HDR_FLOAT16,plan.encoding());
+            assertEquals(java.util.Set.of(DIRECT_GAIN,NORMAL_DISTANCE),plan.signals());
+            assertEquals(0,plan.giSamples());
+            assertEquals(0,plan.giStrength());
+        }
+    }
+
+    @Test void optionalBounceUsesOneMaterialIndependentSignal() {
+        for(boolean optical:new boolean[]{false,true}) {
+            var plan=TerrainRenderer.worldPlan(33,25,EnvironmentState.neutral(),null,0,2,optical,false,false);
             assertEquals(2,plan.giSamples());assertTrue(plan.giStrength()>0);
             assertEquals(NativeLightingPlan.DiffuseOutput.MATERIAL_INDEPENDENT,plan.diffuseOutput());
-            assertTrue(plan.signals().containsAll(List.of(DIRECT_GAIN,INDIRECT_DIFFUSE,NORMAL_DISTANCE)));
-            assertFalse(plan.signals().contains(NativeLightingPlan.Signal.DIRECT_GAIN_REFINEMENT));
+            assertEquals(java.util.Set.of(DIRECT_GAIN,INDIRECT_DIFFUSE,NORMAL_DISTANCE),plan.signals());
         }
-        assertThrows(IllegalArgumentException.class,()->TerrainRenderer.directPlan(33,25,131,97,
-                EnvironmentState.neutral(),null,0,false,false,COMPACT_RESPONSE_UNORM8,2));
-    }
-    @Test void offscreenMediaCanContributeWithoutEnablingCameraRefractionOrBounceGi() {
-        var plan = plan(false, true, HDR_FLOAT16);
-        assertAll(() -> assertTrue(plan.signals().contains(DIRECT_GAIN)),
-                () -> assertTrue(plan.signals().contains(INDIRECT_DIFFUSE)),
-                () -> assertTrue(plan.signals().contains(NORMAL_DISTANCE)),
-                () -> assertEquals(NativeLightingPlan.DiffuseOutput.MATERIAL_INDEPENDENT, plan.diffuseOutput()),
-                () -> assertFalse(plan.signals().contains(DIELECTRIC_RADIANCE)),
-                () -> assertEquals(0, plan.giSamples()),
-                () -> assertEquals(0f, plan.giStrength()));
     }
 
-    @Test void dryReceiversNeedGeometryButNotIndirectLight() {
-        for(int width:new int[]{30,37,90}){
-            var dry=TerrainRenderer.directPlan(width,60,90,60,EnvironmentState.neutral(),null,0,false,false,HDR_FLOAT16);
-            assertTrue(dry.signals().contains(NORMAL_DISTANCE));
-            assertFalse(dry.signals().contains(INDIRECT_DIFFUSE));
-            assertEquals(0,dry.giSamples());
-        }
-        var compact=plan(true,true,COMPACT_RESPONSE_UNORM8);
-        assertFalse(compact.signals().contains(INDIRECT_DIFFUSE));
-        assertTrue(compact.signals().contains(NORMAL_DISTANCE));
-        assertTrue(compact.signals().contains(NativeLightingPlan.Signal.RECEIVER_IDENTITY));
-    }
-
-    @Test void visibleOpticsRequestRefinementWithTheCoarseSignalAndKeepSamplerSlotsStable() {
-        var plan = plan(true, false, HDR_FLOAT16);
-        assertTrue(plan.signals().contains(DIELECTRIC_RADIANCE));
-        assertTrue(plan.signals().contains(DIELECTRIC_REFINEMENT));
-        assertEquals(10, DisplayShaderLayout.samplerSlot("DielectricRefinementSampler"));
-        assertEquals(12, DisplayShaderLayout.SAMPLERS.size());
-    }
-
-    @Test void pixelAlignedLightingReservesThePlanesNativeActuallyPublishes() {
-        var plan=TerrainRenderer.directPlan(2560,1494,2560,1494,EnvironmentState.neutral(),null,0,true,true,HDR_FLOAT16);
-        assertFalse(plan.signals().contains(NativeLightingPlan.Signal.DIRECT_GAIN_REFINEMENT));
-        assertTrue(plan.signals().contains(DIELECTRIC_RADIANCE));
-        assertFalse(plan.signals().contains(DIELECTRIC_REFINEMENT));
-        assertTrue(plan.signals().contains(INDIRECT_DIFFUSE));
-        assertTrue(plan.signals().contains(NORMAL_DISTANCE));
-    }
-
-    @Test void coarseDirectionalBreaksCanRequestEvidenceWithoutMappedMaterials() {
+    @Test void opticalTransmissionAndSpecularAreIndependentWithoutGlRefinementPlanes() {
         var moon=new NativeLightingPlan.Directional(0,1,0,1,1,1,1);
-        for(int width:new int[]{640,854,1280}){
-            var plan=TerrainRenderer.directPlan(width,747,2560,1494,EnvironmentState.neutral(),moon,0,false,false,HDR_FLOAT16,0);
-            assertTrue(plan.signals().contains(NativeLightingPlan.Signal.DIRECT_SHADOW_CONTOURS));
-            assertTrue(plan.signals().contains(NativeLightingPlan.Signal.DIRECT_GAIN_REFINEMENT));
+        for(int mask=0;mask<8;mask++)for(int width:new int[]{2560,854}) {
+            boolean diffuse=(mask&1)!=0,dielectric=(mask&2)!=0,specular=(mask&4)!=0;
+            var plan=TerrainRenderer.worldPlan(width,747,EnvironmentState.neutral(),moon,0,0,diffuse,dielectric,specular);
+            assertEquals(diffuse,plan.signals().contains(INDIRECT_DIFFUSE));
+            assertEquals(dielectric,plan.signals().contains(DIELECTRIC_RADIANCE));
+            assertEquals(specular,plan.signals().contains(NativeLightingPlan.Signal.DIRECTIONAL_SPECULAR));
+            assertFalse(plan.signals().contains(DIELECTRIC_REFINEMENT));
+            assertFalse(plan.signals().contains(NativeLightingPlan.Signal.DIRECT_SHADOW_CONTOURS));
+            assertFalse(plan.signals().contains(NativeLightingPlan.Signal.DIRECT_GAIN_REFINEMENT));
+            assertEquals(0,plan.giSamples());
         }
     }
 
@@ -89,13 +62,6 @@ class OpticalDiffusePlanTest {
         assertFalse(ShadowSampling.canRefineDielectric(1,1,2,2));
         assertFalse(ShadowSampling.canRefineDielectric(4,4,8,8));
         assertTrue(ShadowSampling.canRefineDielectric(8,8,16,16));
-    }
-
-    @Test void offscreenMediaDoNotRequestCameraDielectricRefinement() {
-        var plan = plan(false, true, HDR_FLOAT16);
-
-        assertFalse(plan.signals().contains(DIELECTRIC_RADIANCE));
-        assertFalse(plan.signals().contains(DIELECTRIC_REFINEMENT));
     }
 
     @Test void explicitTransmissionQualityIsIndependentOfMediumNameAndShadowDivisor() {
@@ -132,7 +98,7 @@ class OpticalDiffusePlanTest {
         int width=ShadowSampling.extent(2560,4,false),height=ShadowSampling.extent(1494,4,false);
         assertEquals(640,width);
         assertEquals(374,height);
-        var plan=TerrainRenderer.directPlan(width,height,2560,1494,EnvironmentState.neutral(),null,0,true,true,HDR_FLOAT16);
+        var plan=TerrainRenderer.worldPlan(width,height,EnvironmentState.neutral(),null,0,0,true,true,false);
         assertTrue(plan.signals().contains(INDIRECT_DIFFUSE));
         assertTrue(plan.signals().contains(NORMAL_DISTANCE));
     }
@@ -142,9 +108,5 @@ class OpticalDiffusePlanTest {
                 new TerrainFrame.OpticalSection(64,0,0,List.of(new OpticalMediumMesh(profile,Medium.vacuum(),
                         new float[]{0,0,0,1,0,0,0,1,0},new int[]{0,1,2}))));
         return new TerrainFrame.OpticalSections(new Object(),1,0,sections,sections,List.of());
-    }
-
-    private static NativeLightingPlan plan(boolean inView, boolean present, NativeLightingPlan.Encoding encoding) {
-        return TerrainRenderer.directPlan(30, 20, 90, 60, EnvironmentState.neutral(), null, 0, inView, present, encoding);
     }
 }

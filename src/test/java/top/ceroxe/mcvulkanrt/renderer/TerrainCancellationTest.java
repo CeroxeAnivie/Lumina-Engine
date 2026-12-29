@@ -13,7 +13,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Cancelling presentation must retain facts already accepted by the native submission. */
 class TerrainCancellationTest {
-    @Test void firstPresentationCanReuseOnlyIdenticalResidentRasterInputs() {
+    private static Object pending(TerrainFrame frame,CameraFrame view,CompletableFuture<NativeLightingDriver.WorldPacket> future) throws Exception {
+        var constructor=pendingType().getDeclaredConstructors()[0];constructor.setAccessible(true);
+        return constructor.newInstance(frame,view,1L,1L,RenderSettings.revision(),System.nanoTime(),true,future);
+    }
+    @Test void identicalViewFromAnotherFrameNeverAuthorizesPresentation() throws Exception {
         var projection = new org.joml.Matrix4f().setPerspective(1.0f, 1.0f, 300, 0.05f, true);
         var rotation = new org.joml.Matrix4f();
         var first = CameraFrame.create(1, 64, 64, projection, rotation, 4, 5, 6);
@@ -23,9 +27,16 @@ class TerrainCancellationTest {
         var sameTerrain = new TerrainFrame(2, true, List.of());
         var updated = new TerrainFrame(2, true, List.of(),
                 new TerrainFrame.SceneDelta(new Object(), 2, 1, List.of(), List.of()));
-        assertTrue(TerrainRenderer.sameStartupRaster(original, first, sameTerrain, sameView));
-        assertFalse(TerrainRenderer.sameStartupRaster(original, first, sameTerrain, moved));
-        assertFalse(TerrainRenderer.sameStartupRaster(original, first, updated, sameView));
+        for(var next:List.of(sameTerrain,updated))for(var nextView:List.of(sameView,moved)) {
+            try(var terrain=new TerrainRenderer(Path.of("build/test-runtime"))) {
+                var future=new CompletableFuture<NativeLightingDriver.WorldPacket>();
+                var value=pending(original,first,future);
+                field(TerrainRenderer.class,"worldPending").set(terrain,value);
+                assertFalse(terrain.presentWorld(next,nextView));
+                assertSame(value,field(TerrainRenderer.class,"worldPending").get(terrain));
+                assertFalse(future.isCancelled());
+            }
+        }
     }
     @Test void relightSourceComparisonIgnoresOrderButTracksEveryAdmittedLight() {
         var near=NativeLightSources.source(1,1,0,0,.1f,12,1,.6f,0,true);
@@ -99,7 +110,7 @@ class TerrainCancellationTest {
     }
     private static Field field(Class<?> type,String name)throws Exception{var field=type.getDeclaredField(name);field.setAccessible(true);return field;}
     private static Class<?> pendingType(){return java.util.Arrays.stream(TerrainRenderer.class.getDeclaredClasses())
-        .filter(nested->nested.getSimpleName().equals("Pending")).findFirst().orElseThrow();}
+        .filter(nested->nested.getSimpleName().equals("WorldPending")).findFirst().orElseThrow();}
     private static FeatureGeometry.Part part(Object identity,float x) {
         var vertices=new FeatureVertices(new float[]{0,0,0,1,0,0,0,1,0},new float[0],new float[0],new float[0],new int[]{-1,-1,-1},new int[]{0,1,2});
         return new FeatureGeometry.Part(new FeatureGeometry.Material(null,true,false),vertices,2,
@@ -113,19 +124,12 @@ class TerrainCancellationTest {
         features.synchronize(SceneTransaction.builder(10));
         var request=RenderFrameRequest.builder(1,32,32,CameraState.lookAt(0,0,4,0,0,0).build())
             .minimumSceneRevision(11).primitiveBatch(features.primitives()).build();
-        int[] closed={0};Thread consumer=Thread.currentThread();
-        var lease=new LightingFrameLease() {
-            public void transferTo(Thread owner){throw new AssertionError("Packet already belongs to the consumer");}
-            public Frame frame(){throw new AssertionError("Cancelling an unimported packet needs no GPU resource access");}
-            public void markImported(){throw new AssertionError("A cancelled presentation must stay unimported");}
-            public void completionSignalEnqueued(){throw new AssertionError("No GL completion is fabricated");}
-            public void close(){assertSame(consumer,Thread.currentThread());closed[0]++;}
-        };
-        field(NativeLightingDriver.class,"current").set(driver,CompletableFuture.completedFuture(new NativeLightingDriver.Packet(request,lease)));
+        var future=CompletableFuture.completedFuture(new NativeLightingDriver.WorldPacket(request,java.util.Optional.empty()));
+        field(TerrainRenderer.class,"worldPending").set(terrain,pending(null,null,future));
         try {
-            var retire=TerrainRenderer.class.getDeclaredMethod("retirePending");retire.setAccessible(true);retire.invoke(terrain);
+            var retire=TerrainRenderer.class.getDeclaredMethod("retireStaleWorld");retire.setAccessible(true);retire.invoke(terrain);
             assertEquals(11,field(TerrainRenderer.class,"revision").getLong(terrain),"Source-only accepted revision must advance the next geometry transaction");
-            assertEquals(1,closed[0]);
+            assertNull(field(TerrainRenderer.class,"worldPending").get(terrain));
             assertTrue(features.poll(new FeatureGeometry.Frame(0,0,0,List.of(part(identity,9)),true)));
             features.synchronize(SceneTransaction.builder(12));
             var primitive=features.primitives().primitives().getFirst();
@@ -133,36 +137,14 @@ class TerrainCancellationTest {
             assertEquals(7,primitive.previousTransform().element(3),"Previous pose belongs to the submitted cancelled frame");
         } finally {terrain.close();}
     }
-    @Test void sameEnvelopeCannotAuthorizePendingLightingAfterWorldChange() throws Exception {
+    @Test void closingCancelsUnclaimedFutureAndPreventsLateDelivery() throws Exception {
         var terrain=new TerrainRenderer(Path.of("build/test-runtime"));
-        var driver=new NativeLightingDriver(Path.of("build/test-runtime"));
-        var frame=new TerrainFrame(1,true,List.of());
-        var view=CameraFrame.create(1,64,64,new org.joml.Matrix4f().setPerspective(1f,1f,300,.05f,true),new org.joml.Matrix4f(),0,0,0);
-        var future=new CompletableFuture<NativeLightingDriver.Packet>();
-        var constructor=pendingType().getDeclaredConstructors()[0];constructor.setAccessible(true);
-        var pending=constructor.newInstance(frame,view,future,0,baseline(),null,top.ceroxe.mcvulkanrt.bridge.TerrainWind.Frame.STILL);
-        field(TerrainRenderer.class,"driver").set(terrain,driver);
-        field(TerrainRenderer.class,"pending").set(terrain,pending);
-        var ready=TerrainRenderer.class.getDeclaredMethod("readyForFrame",TerrainFrame.class,CameraFrame.class,long.class);
-        ready.setAccessible(true);
-        try {
-            assertFalse((boolean)ready.invoke(terrain,frame,view,0L),"an in-flight stale packet must await retirement");
-            assertSame(pending,field(TerrainRenderer.class,"pending").get(terrain));
-            assertFalse(future.isCancelled(),"keep native ownership until the stale submission completes");
-        } finally {terrain.close();}
-    }
-    @Test void completedNativeFrameIsKeptForPresentationInsteadOfBeingReplaced() throws Exception {
-        var terrain=new TerrainRenderer(Path.of("build/test-runtime"));
-        var driver=new NativeLightingDriver(Path.of("build/test-runtime"));
-        var future=CompletableFuture.completedFuture((NativeLightingDriver.Packet)null);
-        var pendingType=pendingType();
-        var constructor=pendingType.getDeclaredConstructors()[0];constructor.setAccessible(true);
-        var pending=constructor.newInstance(null,null,future,0,baseline(),null,top.ceroxe.mcvulkanrt.bridge.TerrainWind.Frame.STILL);
-        field(TerrainRenderer.class,"driver").set(terrain,driver);
-        field(TerrainRenderer.class,"pending").set(terrain,pending);
-        try {
-            terrain.prepare(null,null);
-            assertSame(pending,field(TerrainRenderer.class,"pending").get(terrain));
-        } finally {terrain.close();}
+        var future=new CompletableFuture<NativeLightingDriver.WorldPacket>();
+        field(TerrainRenderer.class,"worldPending").set(terrain,pending(null,null,future));
+        terrain.close();
+        assertTrue(future.isCancelled());
+        assertNull(field(TerrainRenderer.class,"worldPending").get(terrain));
+        assertFalse(future.complete(new NativeLightingDriver.WorldPacket(null,java.util.Optional.empty())));
+        assertDoesNotThrow(terrain::close);
     }
 }

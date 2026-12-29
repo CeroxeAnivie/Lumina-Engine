@@ -20,6 +20,11 @@ import org.joml.Matrix4fc;
 /** Render-thread selection of the current frame's original resource-pack models. */
 public final class OpticalFallbackDraw {
     private static final ArrayList<Section> selected = new ArrayList<>();
+    private static final ArrayList<TerrainFrame.Section> display=new ArrayList<>();
+    private static boolean supported=true;
+    private static final ChunkSectionLayer[] DISPLAY_LAYERS={ChunkSectionLayer.SOLID,ChunkSectionLayer.CUTOUT,ChunkSectionLayer.TRANSLUCENT};
+    public static Iterable<TerrainFrame.Section> worldSections(){return display;}
+    public static boolean worldSupported(){return supported;}
     private static GpuTextureView atlas;
     private static GpuSampler sampler;
     private static final int OPAQUE = 1, TRANSLUCENT = 2;
@@ -40,6 +45,7 @@ public final class OpticalFallbackDraw {
 
     public static void end() {
         selected.clear();
+        display.clear();supported=true;
         available = drawn = 0;
         terrainView = null;
         camera = null;
@@ -52,6 +58,14 @@ public final class OpticalFallbackDraw {
         if (mesh.layer(ChunkSectionLayer.SOLID) != null || mesh.layer(ChunkSectionLayer.CUTOUT) != null) available |= OPAQUE;
         if (mesh.layer(ChunkSectionLayer.TRANSLUCENT) != null) available |= TRANSLUCENT;
         selected.add(new Section(mesh, x, y, z, visibility));
+        if(supported)try{
+            for(var layer:DISPLAY_LAYERS){
+                var vertices=mesh.display(layer);
+                if(vertices==null)continue;
+                if(VisibleBlockAnimations.enabled())VisibleBlockAnimations.mark(mesh.layer(layer).animations());
+                display.add(vertices.section(x,y,z,visibility));
+            }
+        }catch(IllegalArgumentException unsupported){supported=false;display.clear();}
     }
 
     public static boolean hasModels() { return available != 0; }

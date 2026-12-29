@@ -7,20 +7,20 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import top.ceroxe.mcvulkanrt.benchmark.ReflectionTrace;
-import top.ceroxe.mcvulkanrt.bridge.ShadowPresenter;
+import top.ceroxe.mcvulkanrt.bridge.WorldFrameHandoff;
 
-@Mixin(value=ShadowPresenter.class, remap=false)
+@Mixin(value=WorldFrameHandoff.class, remap=false)
 abstract class ReflectionCompositeMixin {
-    @Inject(method="composite", at=@At("HEAD"))
+    @Inject(method="present", at=@At("HEAD"))
     private void traceBefore(CallbackInfoReturnable<Boolean> callback) {
         if (ReflectionTrace.captured()) return;
         var target = Minecraft.getInstance().gameRenderer.mainRenderTarget();
         ReflectionTrace.before(((GlTexture)target.getColorTexture()).glId(), target.width, target.height);
     }
 
-    @Inject(method="composite", at=@At("RETURN"))
+    @Inject(method="present", at=@At("RETURN"))
     private void traceAfter(CallbackInfoReturnable<Boolean> callback) {
-        if (ReflectionTrace.captured()) return;
+        if (!callback.getReturnValueZ() || ReflectionTrace.captured()) return;
         var target = Minecraft.getInstance().gameRenderer.mainRenderTarget();
         ReflectionTrace.after(((GlTexture)target.getColorTexture()).glId(), target.width, target.height);
     }

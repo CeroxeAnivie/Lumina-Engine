@@ -320,8 +320,8 @@ final class DielectricProbe {
 
     void interfaceSelection(RenderTarget target, CameraFrame drawCamera, int sections, int meshes, int visited) {
         if (!capturesImages() && !WorldFrameCapture.requested()) return;
-        MCVulkanRTClient.LOG.info("MC_DIELECTRIC_PROBE stage=glass-state sequence={} cameraSequence={} phase={} air={} localField={} presented={} refinement={} rawTarget={}",
-                sequence,camera.sequence,phase,WorldAtmosphere.airView(),WorldAtmosphere.localLightFrame()!=null,
+        MCVulkanRTClient.LOG.info("MC_DIELECTRIC_PROBE stage=glass-state sequence={} cameraSequence={} phase={} air={} presented={} refinement={} rawTarget={}",
+                sequence,camera.sequence,phase,WorldAtmosphere.airView(),
                 TerrainBridge.worldPresented(),hasRefinement,trackedUv);
         var client = Minecraft.getInstance();
         var renderer = client.levelRenderer;

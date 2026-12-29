@@ -44,11 +44,28 @@ public final class FeatureGeometry {
     private static int auditRangeSamples;
     private static volatile int lastWorldShadowParts;
     private static final List<Part> parts = new ArrayList<>();
+    // Key by the actual submitted Draw, never by RenderType or owner. A single
+    // entity may have both a depth-writing body and host-only overlay passes.
+    private static final java.util.IdentityHashMap<Part,Object> displayParts=new java.util.IdentityHashMap<>();
+    private static final java.util.IdentityHashMap<Object,Boolean> displayDraws=new java.util.IdentityHashMap<>();
+    private static final java.util.Set<Object> submittedDraws=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    private static void clearDisplay(){displayParts.clear();displayDraws.clear();submittedDraws.clear();}
+    public static boolean sealDraws(Frame frame){
+        if(!active||!complete||captured!=frame)return false;
+        submittedDraws.clear();
+        displayDraws.forEach((draw,ready)->{if(ready)submittedDraws.add(draw);});
+        return true;
+    }
+    public static boolean displayPart(Part part){return Boolean.TRUE.equals(displayDraws.get(displayParts.get(part)));}
+    public static boolean replacesDraw(Object draw){
+        return active&&submittedDraws.contains(draw)&&TerrainBridge.nativeWorldPresented();
+    }
     private static final long BUDGET = Math.clamp(Long.getLong("mcvulkanrt.featureMiB", 32L), 8, 256) * 1048576;
     private static final RetainedFeatureCapture worldCapture = new RetainedFeatureCapture(BUDGET);
     private FeatureGeometry() {}
     static boolean captureEnabled() { return RenderSettings.ENTITY_GEOMETRY.enabled(); }
     public static void begin(CameraRenderState camera) {
+        clearDisplay();
         active = true; complete = true; captured=null; parts.clear(); bytes = 0; RigidFeatureCapture.clear();
         worldCapture.begin();
         shadowParts = 0; ModelPartGeometry.beginFrame();
@@ -57,6 +74,7 @@ public final class FeatureGeometry {
         z = (int)Math.floor(cameraZ / 16) * 16;
     }
     public static void end() {
+        clearDisplay();
         lastWorldShadowParts = shadowParts;
         worldCapture.end();
         active = false; captured=null; parts.clear(); RigidFeatureCapture.clear();
@@ -110,6 +128,29 @@ public final class FeatureGeometry {
     }
     public static void capture(RenderType type, MeshData mesh) {
         captureShadow(type, mesh, FeatureCaptureSources.spans());
+    }
+    public static void captureDraw(Object draw,RenderType type,MeshData mesh){
+        int first=parts.size();
+        capture(type,mesh);
+        recordDraw(draw,mesh,first,parts.size()>first&&material(type)!=null);
+    }
+    public static void captureParticleDraw(Object draw,SingleQuadParticle.Layer layer,MeshData mesh){
+        int first=parts.size();
+        captureParticles(layer,mesh);
+        // The separate transparency target is not the host main depth plane.
+        recordDraw(draw,mesh,first,parts.size()>first&&(!layer.translucent()||
+                net.minecraft.client.Minecraft.getInstance().levelRenderer.particlesTarget()==null));
+    }
+    private static void recordDraw(Object draw,MeshData mesh,int first,boolean eligible){
+        if(!active||!complete||!captureEnabled()||mesh.drawState().vertexCount()==0)return;
+        captured=null;
+        int capturedVertices=0;
+        for(int i=first;i<parts.size();i++)capturedVertices+=parts.get(i).vertices().positions().length/3;
+        eligible&=capturedVertices==mesh.drawState().vertexCount();
+        // Consolidated draws may have many append calls. A single unsupported
+        // subrange keeps the entire draw on its original path.
+        displayDraws.merge(draw,eligible,Boolean::logicalAnd);
+        if(eligible)for(int i=first;i<parts.size();++i)displayParts.put(parts.get(i),draw);
     }
 
     public static void captureParticles(SingleQuadParticle.Layer layer, MeshData mesh) {

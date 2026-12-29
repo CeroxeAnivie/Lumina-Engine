@@ -54,6 +54,12 @@ public final class AtlasReader implements AutoCloseable {
             if(source.isClosed())return false;
             selection.begin();
             selectTerrain(terrain);
+            for(var section:OpticalFallbackDraw.worldSections()){
+                var mesh=section.mesh();if(selection.mark(mesh))continue;
+                var samples=meshUsedTiles.computeIfAbsent(mesh,m->new LinkedHashSet<>(Arrays.asList(mapping(m))).toArray(Tile[]::new));
+                selection.add(mesh,samples);
+                for(var tile:samples)selectSurface(tile,mesh.layer);
+            }
             for(var part:features)if((part.visibilityMask()&2)!=0&&contains(part.material().texture())){
                 var feature=feature(part.vertices(),part.material());
                 if(!selection.mark(feature)){
@@ -91,7 +97,8 @@ public final class AtlasReader implements AutoCloseable {
                 if(tile.rgba==null||revision!=tile.revision||newRgb){
                     var image=tile.pixels.mcvulkanrt$image();
                     if(image==null||image.isClosed()){
-                        if((variants&(MASKED_VARIANTS|TRANSMISSIVE_VARIANT|SURFACE_TEXTURE|EMISSIVE_VARIANT))!=0)return false;
+                        if((variants&(MASKED_VARIANTS|TRANSMISSIVE_VARIANT|SURFACE_TEXTURE|EMISSIVE_VARIANT))!=0
+                                ||(variants&OPAQUE_COLOR_VARIANT)!=0)return false;
                         continue; // Opaque coverage needs no image; keep the last color or the scalar material.
                     }
                     boolean initial=tile.rgba==null;
@@ -138,7 +145,6 @@ public final class AtlasReader implements AutoCloseable {
         if(BlockAtlas.TEXTURE_LOCATION.equals(atlas.location()))return;
         var sprites=((TextureAtlasAccessor)atlas).mcvulkanrt$sprites();
         if(sprites.isEmpty())return;
-        LabPbrAtlas.prepare(atlas);
         int w=atlas.getTexture().getWidth(0),h=atlas.getTexture().getHeight(0),stride=(w+15)/16;
         var buckets=new Tile[Math.multiplyExact(stride,(h+15)/16)];
         var spritesByUv=new ArrayList<Tile>(sprites.size());
@@ -174,17 +180,23 @@ public final class AtlasReader implements AutoCloseable {
         }
         for(var section:incremental?delta.upserts():terrain.sections()){
             var mesh=section.mesh();
+            selectEmission(mesh);
+            if(mesh.displayOnly()||mesh.displayExtra()!=null){
+                var display=mesh.displayOnly()?mesh:mesh.displayExtra();
+                if(display!=mesh)selectEmission(display);
+                for(var tile:mapping(display))selectSurface(tile,mesh.layer);
+            }
             if(!mesh.cutout){
                 boolean translucent=mesh.layer.translucent();
                 if(translucent||mesh.layer==ChunkSectionLayer.SOLID){
                     var location=section.location();
-                    var used=meshUsedTiles.computeIfAbsent(mesh,value->uniqueSampledTiles(mapping(value),translucent));
-                    // A replacement mesh can use the same sprites but mark different faces as emissive.
-                    if(!translucent&&mesh.hasAtlasCenters()&&mesh.hasEmissiveVertices()){
-                        var quads=mapping(mesh);
-                        for(int quad=0;quad<quads.length;quad++)if(mesh.emissiveVertex(quad*4))
-                            require(quads[quad],OPAQUE_COLOR_VARIANT|EMISSIVE_VARIANT);
-                    }
+                    var used=meshUsedTiles.computeIfAbsent(mesh,value->{
+                        var primary=uniqueSampledTiles(mapping(value));
+                        if(value.displayExtra()==null)return primary;
+                        var joined=new LinkedHashSet<>(Arrays.asList(primary));
+                        joined.addAll(Arrays.asList(uniqueSampledTiles(mapping(value.displayExtra()))));
+                        return joined.toArray(Tile[]::new);
+                    });
                     var old=residentSampledTerrain.put(location,used);
                     if(old==null&&translucent)residentTranslucent++;
                     if(Arrays.equals(old,used)){residentSampledTerrain.put(location,old);continue;}
@@ -194,7 +206,10 @@ public final class AtlasReader implements AutoCloseable {
                     for(var tile:used){
                         if(translucent&&tile.blocksLight)require(tile,OPAQUE_VARIANT|OPAQUE_COLOR_VARIANT);
                         else if(translucent && !tile.authoredOptical() && !tile.torchFlame) selectSurface(tile,mesh.layer);
-                        else require(tile,translucent&&tile.torchFlame?1:variants);
+                        else {
+                            require(tile,translucent&&tile.torchFlame?1:variants);
+                            if(translucent&&tile.authoredOptical())selectSurface(tile,mesh.layer);
+                        }
                     }
                 }else for(var tile:mapping(mesh))if(tile!=null)require(tile,OPAQUE_VARIANT);
                 continue;
@@ -204,15 +219,28 @@ public final class AtlasReader implements AutoCloseable {
             var used=meshUsedTiles.computeIfAbsent(mesh,value->new LinkedHashSet<>(Arrays.asList(mapping(value))).toArray(Tile[]::new));
             selection.retain(used);for(var tile:used){
                 if(tile.torchFlame)select(tile,false);
-                else if(tile.blocksLight){if(tile.mappedFluid())require(tile,OPAQUE_VARIANT|OPAQUE_COLOR_VARIANT);}
+                else if(tile.blocksLight)require(tile,OPAQUE_VARIANT|OPAQUE_COLOR_VARIANT);
                 else selectSurface(tile,mesh.layer);
             }
         }
         lastSelection=delta;
     }
-    private static Tile[] uniqueSampledTiles(Tile[] tiles,boolean translucent){
+    private void selectEmission(TerrainMesh mesh){
+        // Replacing a mesh can change emission without changing its tile list.
+        if(!mesh.hasEmissiveVertices())return;
+        var quads=mapping(mesh);
+        for(int q=0;q<quads.length;++q)if(mesh.emissiveVertex(4*q)){
+            var tile=quads[q];
+            if(mesh.layer==ChunkSectionLayer.SOLID)require(tile,OPAQUE_COLOR_VARIANT|EMISSIVE_VARIANT);
+            else{
+                tile.emissiveMaterialId(mesh.layer);require(tile,SURFACE_TEXTURE);
+                if(tile.publishedSurfaces<tile.surfaces.size())pendingSurfaces.add(tile);
+            }
+        }
+    }
+    private static Tile[] uniqueSampledTiles(Tile[] tiles){
         var unique=new LinkedHashSet<Tile>();
-        for(var tile:tiles)if(tile!=null&&(!translucent||!tile.blocksLight||tile.mappedFluid()))unique.add(tile);
+        for(var tile:tiles)if(tile!=null)unique.add(tile);
         return unique.toArray(Tile[]::new);
     }
     private void select(Tile tile,boolean doubleSided){
@@ -348,10 +376,12 @@ public final class AtlasReader implements AutoCloseable {
                 int index=0;
                 for(var entry:tile.surfaces.entrySet()){
                     if(index++<tile.publishedSurfaces)continue;
-                    var key=entry.getKey();
+                    var key=entry.getKey().material();
                     var builder=key.surface().apply(MaterialAsset.builder(entry.getValue())).doubleSided(key.doubleSided())
                             .roughness(tile.roughness).metallic(tile.metallic).baseColorTextureId(key.surface().mode()==MaterialAsset.BlendMode.OPAQUE
                                     ?tile.opaqueColorTextureId():tile.id+SURFACE_TEXTURE_OFFSET);
+                    if(entry.getKey().emission())builder.baseColorRgba8(0xff000000).emissive(new Rgb(1,1,1))
+                            .emissiveTextureId(tile.id+SURFACE_TEXTURE_OFFSET);
                     if(tile.maps!=null)tile.maps.apply(builder);
                     transaction.upsert(builder.build());
                 }
@@ -462,7 +492,8 @@ public final class AtlasReader implements AutoCloseable {
         }
         private final Identifier spriteName;
         private final boolean glass,stainedGlass,blocksLight,torchFlame;
-        private Map<FeatureGeometry.Material,Long> surfaces;
+        private record Surface(FeatureGeometry.Material material,boolean emission){}
+        private Map<Surface,Long> surfaces;
         private long cutoutSurfaceId=-1, translucentSurfaceId=-1;
         private int publishedSurfaces;
         private List<TorchFlameEmission.Patch> torchPatches=List.of();
@@ -485,7 +516,7 @@ public final class AtlasReader implements AutoCloseable {
             // Resource-pack alpha can put a torch face in the translucent terrain layer.
             // Its ray material is still masked emission, not a refractive volume.
             if(torchFlame)return id;
-            if(blocksLight)return mappedFluid()?opaqueMaterialId():1;
+            if(blocksLight)return opaqueMaterialId();
             if(translucent && authoredOptical())return transmissiveMaterialId();
             if(translucent){
                 if(translucentSurfaceId<0)translucentSurfaceId=surfaceMaterial(terrainSurface(ChunkSectionLayer.TRANSLUCENT));
@@ -494,8 +525,8 @@ public final class AtlasReader implements AutoCloseable {
             if(cutoutSurfaceId<0)cutoutSurfaceId=surfaceMaterial(terrainSurface(ChunkSectionLayer.CUTOUT));
             return cutoutSurfaceId;
         }
-        private boolean mappedFluid(){return blocksLight&&LabPbrAtlas.contains(pixels);}
-        private boolean authoredOptical(){return glass || spriteName!=null && spriteName.getNamespace().equals("minecraft")
+        public long displayMaterial(ChunkSectionLayer layer){return surfaceMaterial(terrainSurface(layer));}
+        public boolean authoredOptical(){return glass || spriteName!=null && spriteName.getNamespace().equals("minecraft")
                 && TerrainOptics.indexOfRefraction(spriteName)==TerrainOptics.ICE_IOR;}
         private FeatureGeometry.Material terrainSurface(ChunkSectionLayer layer){
             var pipeline=layer.pipeline();
@@ -503,13 +534,20 @@ public final class AtlasReader implements AutoCloseable {
         }
         private boolean usesMaskTexture(FeatureGeometry.Material material){
             var surface=material.surface();
-            return surface.mode()==MaterialAsset.BlendMode.MASKED && surface.cutoff()==.1f
+            // Coverage-only mip RGB is metadata, not display albedo. Torch
+            // masks are the exception: they already retain the original RGBA.
+            return torchFlame && surface.mode()==MaterialAsset.BlendMode.MASKED && surface.cutoff()==.1f
                     && surface.testSource()!=MaterialAsset.AlphaTestSource.COLOR_TEXTURE;
         }
         long surfaceMaterial(FeatureGeometry.Material material){
             if(usesMaskTexture(material))return materialId(material.doubleSided());
             if(surfaces==null)surfaces=new LinkedHashMap<>();
-            return surfaces.computeIfAbsent(material,unused->NEXT_ID.getAndIncrement());
+            return surfaces.computeIfAbsent(new Surface(material,false),unused->NEXT_ID.getAndIncrement());
+        }
+        public long emissiveMaterialId(ChunkSectionLayer layer){
+            if(layer==ChunkSectionLayer.SOLID)return emissiveMaterialId();
+            if(surfaces==null)surfaces=new LinkedHashMap<>();
+            return surfaces.computeIfAbsent(new Surface(terrainSurface(layer),true),unused->NEXT_ID.getAndIncrement());
         }
         public long materialId(boolean doubleSided){return id+(doubleSided?1:0);}
         public long opaqueMaterialId(){return id+2;}

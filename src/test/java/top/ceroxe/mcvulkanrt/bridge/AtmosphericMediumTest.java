@@ -7,6 +7,18 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AtmosphericMediumTest {
+    @Test void longRainFramesCannotExtrapolateOrOverflowFogDistance() {
+        assertEquals(.35f, AtmosphericMedium.rainStepTicks(.35f));
+        float rain = 0;
+        for (int i = 0; i < 120; i++) {
+            float target = i < 60 ? 1 : 0;
+            rain += (target - rain) * AtmosphericMedium.rainStepTicks(2550f / 50f) * .2f;
+            assertEquals(target, rain);
+            var camera = fog(-160 * rain, 1024 - 256 * rain, .5f, .5f, .5f);
+            assertNotNull(AtmosphericMedium.frameFog(camera, AtmosphericMedium.sample(camera, false)));
+        }
+    }
+
     private static FogData fog(float start, float end, float r, float g, float b) {
         var fog = new FogData();
         fog.environmentalStart = start;

@@ -60,7 +60,7 @@ abstract class FeatureDrawMixin implements FeatureDraw {
             if (BlockAtlas.TEXTURE_LOCATION.equals(mcvulkanrt$particleLayer.textureAtlasLocation()) && VisibleBlockAnimations.enabled()) {
                 VisibleBlockAnimations.mark(mesh);
             }
-            FeatureGeometry.captureParticles(mcvulkanrt$particleLayer, mesh);
+            FeatureGeometry.captureParticleDraw(this,mcvulkanrt$particleLayer,mesh);
         }
         if (mcvulkanrt$type != null) {
             if (VisibleBlockAnimations.enabled()) {
@@ -73,7 +73,7 @@ abstract class FeatureDrawMixin implements FeatureDraw {
                     }
                 }
             }
-            FeatureGeometry.capture(mcvulkanrt$type, mesh);
+            FeatureGeometry.captureDraw(this,mcvulkanrt$type,mesh);
         }
     }
 }

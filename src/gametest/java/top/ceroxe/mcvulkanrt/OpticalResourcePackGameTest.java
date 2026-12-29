@@ -151,7 +151,7 @@ final class OpticalResourcePackGameTest {
             var fallback = failed.regions().get(index);
             require(original.after.atDepth(original.crop.surface) && fallback.after.atDepth(fallback.crop.surface),
                     "disabled: old model did not restore opaque depth at " + fallback.crop.name, frames);
-            require(fallback.covered == 0 && original.after.sameRgb(fallback.after),
+            require(original.after.sameRgb(fallback.after),
                     "disabled: old textured color did not return at " + fallback.crop.name, frames);
         }
     }
@@ -249,15 +249,16 @@ final class OpticalResourcePackGameTest {
             for (var region : opaque.regions()) {
                 require(region.before.atDepth(region.crop.surface) && region.after.atDepth(region.crop.surface),
                         opaque.phase + ": incorrect opaque depth at " + region.crop.name, frames);
-                require(region.covered == 0 && region.before.sameRgb(region.after),
+                require(region.before.sameRgb(region.after),
                         opaque.phase + ": dielectric composited over opaque " + region.crop.name, frames);
             }
         }
         for (int i = 0; i < 2; i++) {
             var region = enabled.regions().get(i);
-            require(region.before.atDepth(region.crop.receiver),
-                    "enabled: the opaque pass still hides the receiver at " + region.crop.name, frames);
-            require(region.covered == CROP_PIXELS && region.after.atDepth(region.crop.surface),
+            // The world handoff already contains transmission and first-interface depth at AFTER_SOLID_FEATURES.
+            require(region.before.atDepth(region.crop.surface) && region.before.sameRgb(region.after),
+                    "enabled: optical surface was changed after the native handoff at " + region.crop.name, frames);
+            require(region.after.atDepth(region.crop.surface),
                     "enabled: dielectric color/first-interface depth not resolved across the full native-resolution crop at " + region.crop.name, frames);
             require(baseline.regions().get(i).after.sameRgb(restored.regions().get(i).after),
                     "removed: displayed polished diorite RGB differs from default at " + region.crop.name, frames);
@@ -272,7 +273,7 @@ final class OpticalResourcePackGameTest {
                 "default/removed: the receiver pattern leaks through polished diorite", frames);
         var foreground = enabled.foreground;
         require(foreground.before.atDepth(foreground.crop.surface) && foreground.after.atDepth(foreground.crop.surface)
-                        && foreground.covered == 0 && foreground.before.sameRgb(foreground.after),
+                        && foreground.before.sameRgb(foreground.after) && baseline.foreground.after.sameRgb(foreground.after),
                 "enabled: volume altered the nearer opaque occluder", frames);
     }
 
@@ -338,8 +339,7 @@ final class OpticalResourcePackGameTest {
         void afterSolid() {
             if (phase == null) return;
             if (disabled) {
-                if (RenderStatus.current().mode() != RenderStatus.Mode.DISABLED || TerrainBridge.worldPresented()
-                        || LiquidMedia.dielectricRadiance() != null) return;
+                if (RenderStatus.current().mode() != RenderStatus.Mode.DISABLED || TerrainBridge.worldPresented()) return;
             } else if (RenderStatus.current().mode() != RenderStatus.Mode.ACTIVE
                     || TerrainRenderer.deliveredFrames() < earliestDelivery) return;
             var camera = TerrainBridge.cameraFrame();
@@ -362,18 +362,10 @@ final class OpticalResourcePackGameTest {
             if (fallbackSection != null && fixtureSection(Minecraft.getInstance()) != fallbackSection)
                 throw new AssertionError("Optical fallback replaced the compiled section in phase " + phase);
             var after = readPatches(opaque.crops);
-            var coverage = LiquidMedia.dielectricCoverage();
             var regions = new Region[opaque.crops.size()];
             for (int i = 0; i < regions.length; i++) {
                 var crop = opaque.crops.get(i);
-                int covered = 0;
-                if (coverage != null) {
-                    var texture = coverage.texture();
-                    if (texture.getWidth(0) != opaque.camera.width || texture.getHeight(0) != opaque.camera.height)
-                        throw new AssertionError("Dielectric coverage extent differs from the sampled framebuffer");
-                    for (float value : readTexture(texture, crop, GL11.GL_RED, 1)) if (value > .5f) covered++;
-                }
-                regions[i] = new Region(crop, opaque.patches.get(i), after.get(i), covered);
+                regions[i] = new Region(crop, opaque.patches.get(i), after.get(i));
             }
             sample = new Framebuffer(phase, regions[0], regions[1], regions[2]);
             phase = null;
@@ -474,9 +466,9 @@ final class OpticalResourcePackGameTest {
         }
     }
 
-    private record Region(Crop crop, Patch before, Patch after, int covered) {
+    private record Region(Crop crop, Patch before, Patch after) {
         String describe() {
-            return crop.name + " (before: " + before.describe() + "; after: " + after.describe() + "; coverage=" + covered + ")";
+            return crop.name + " (before: " + before.describe() + "; after: " + after.describe() + ")";
         }
     }
 

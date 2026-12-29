@@ -75,6 +75,10 @@ public final class AsyncGlPrograms {
         if(id==null)throw new IllegalStateException("Compute program not ready: "+name,active.failure);
         return id;
     }
+    public static int worldHandoff(){
+        var s=active;
+        return s==null?0:s.programs.getOrDefault("world_handoff.fsh.spv",0);
+    }
     private void work(long window){
         try{
             try(var span=StageTiming.cpu("startup.bindWorkerContext",0,0)){
@@ -87,12 +91,10 @@ public final class AsyncGlPrograms {
             var dir=FabricLoader.getInstance().getModContainer("mcvulkanrt").orElseThrow().findPath(ROOT).orElseThrow();
             try(var paths=Files.walk(dir)){
                 var files=paths.filter(Files::isRegularFile).map(p->dir.relativize(p).toString().replace('\\','/'))
-                        .filter(f->!f.startsWith("terrain_shadow.")&&(f.endsWith(".fsh.spv")||f.endsWith(".comp.spv"))).sorted().toList();
+                        .filter(f->f.endsWith(".fsh.spv")||f.endsWith(".comp.spv")).sorted().toList();
                 if(files.isEmpty())throw new IllegalStateException("Missing packaged display shaders");
                 for(String file:files){
                     if(stopping)return;
-                    if(file.contains("terrain_diffuse_receiver.")&&file.contains(".cutout_layers-")
-                            &&!PrecompiledDisplayShaders.cutoutSupport(GL.getCapabilities()).supported())continue;
                     link(file);
                 }
             }
@@ -114,11 +116,8 @@ public final class AsyncGlPrograms {
     }
     private void link(String file){
         String vertex=file.endsWith(".comp.spv")?null:switch(file.substring(0,file.indexOf('.'))){
-                case "liquid_surface"->file.replace("liquid_surface.","liquid_boundary.").replace(".fsh.",".vsh.");
-                case "liquid_boundary","model_receiver","terrain_diffuse_receiver","dielectric_composite","highlight_resolve"->file.replace(".fsh.",".vsh.");
-                case "cutout_owner","cutout_recover"->"cutout_tiles.vsh.spv";
-                default->file.startsWith("air/")?file.replace(".fsh.",".vsh."):
-                        file.contains(".cutout_layers-")?"cutout_tiles.vsh.spv":"screenquad.vsh.spv";
+                case "highlight_resolve","world_handoff"->file.replace(".fsh.",".vsh.");
+                default->file.startsWith("air/")?file.replace(".fsh.",".vsh."):"screenquad.vsh.spv";
             };
         java.nio.file.Path entry;
         try(var span=StageTiming.cpu("program.readAndHash",0,0)){

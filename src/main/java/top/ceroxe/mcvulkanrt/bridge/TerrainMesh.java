@@ -35,9 +35,19 @@ public final class TerrainMesh {
     private TerrainRoughness roughness;
     public TerrainRoughness roughness(){return roughness;}
     private java.util.BitSet emissiveVertices;
+    // A compiled translucent layer may contain both optical blockers and
+    // display-only faces. Keep them disjoint while retaining the exact owner.
+    private boolean displayOnly;
+    private TerrainMesh displayExtra;
+    public boolean displayOnly(){return displayOnly;}
+    public TerrainMesh displayExtra(){return displayExtra;}
+    public int displayIndexCount(){return indexCount()+(displayExtra==null?0:displayExtra.indexCount());}
     public boolean emissiveVertex(int vertex){return emissiveVertices!=null&&emissiveVertices.get(vertex);}
     public boolean hasEmissiveVertices(){return emissiveVertices!=null&&!emissiveVertices.isEmpty();}
-    public boolean sameSurfaceFlags(TerrainMesh other){return java.util.Objects.equals(emissiveVertices,other.emissiveVertices);}
+    public boolean sameSurfaceFlags(TerrainMesh other){
+        return displayOnly==other.displayOnly&&java.util.Objects.equals(emissiveVertices,other.emissiveVertices)
+            &&(displayExtra==other.displayExtra||displayExtra!=null&&displayExtra.sameCapturedInputs(other.displayExtra));
+    }
 
     public final int vertexCount;
     public final boolean cutout;
@@ -219,8 +229,17 @@ public final class TerrainMesh {
         var flags = mesh instanceof TerrainSurfaceFlags.Mesh tagged ? tagged : null;
         var rasterOnly = flags == null ? null : flags.mcvulkanrt$takeRasterOnlyQuads();
         var emissive = flags == null ? null : flags.mcvulkanrt$takeEmissiveVertices();
-        if (layer.translucent() && rasterOnly != null)
-            return copyRayQuads(source, count, layer, rasterOnly, emissive);
+        if (layer.translucent() && rasterOnly != null&&!rasterOnly.isEmpty()){
+            // The optical boundary is not the textured, animated liquid face.
+            // Preserve the latter for the display view, never as an extra caster.
+            var primary=copyRayQuads(source,count,layer,rasterOnly,emissive);
+            var exclude=(BitSet)rasterOnly.clone();exclude.flip(0,count/4);
+            var display=copyRayQuads(source,count,layer,exclude,emissive);
+            display.displayOnly=true;
+            if(primary==null)return display;
+            primary.displayExtra=display;
+            return primary;
+        }
         int sourcePosition=source.position();
         // Raster retains the original BLOCK buffer. Keep only the channels used by ray geometry and shading.
         int stride = layer == net.minecraft.client.renderer.chunk.ChunkSectionLayer.SOLID ? 16 : 28;
@@ -285,6 +304,28 @@ public final class TerrainMesh {
         return captured;
     }
 
+    static TerrainMesh displayModel(OpticalFallbackMesh.Draw draw,net.minecraft.client.renderer.chunk.ChunkSectionLayer layer){
+        int n=draw.vertices().length/28;
+        if(n==0||n%4!=0||n*28!=draw.vertices().length||draw.count()!=n/4*6)
+            throw new IllegalArgumentException("Optical display model is not a complete BLOCK quad stream");
+        int[] triangles=null;
+        if(draw.indices()!=null){
+            var source=ByteBuffer.wrap(draw.indices()).order(ByteOrder.nativeOrder());
+            if((long)draw.type().bytes*draw.count()!=source.remaining())throw new IllegalArgumentException("Invalid model indices");
+            triangles=new int[draw.count()];
+            for(int i=0;i<triangles.length;i++){
+                int k=draw.type().bytes==2?Short.toUnsignedInt(source.getShort()):source.getInt();
+                if(k<0||k>=n)throw new IllegalArgumentException("Optical model vertex out of bounds");
+                triangles[i]=k;
+            }
+        }
+        // The original fallback byte arrays are immutable after section compilation.
+        // Sorting the entire group is unnecessary; GPU layers order at the pixel.
+        var snapshot=new TerrainMesh(draw.vertices(),triangles,n,layer,null,28);
+        snapshot.displayOnly=true;
+        return snapshot;
+    }
+
     static TerrainMesh copyRayQuads(ByteBuffer source,int count,net.minecraft.client.renderer.chunk.ChunkSectionLayer layer,
             BitSet rasterOnly,BitSet emissive) {
         final int stride = 28;
@@ -345,5 +386,10 @@ public final class TerrainMesh {
         return indices == null ? i / 6 * 4 + QUAD_INDICES[i % 6] : indices[i];
     }
     /** Source snapshot arrays only, excluding object headers, API geometry and GPU storage. */
-    public long ownedArrayBytes() { return (vertices!=null?vertices.length:(sharedPositions.length+(packedLight==null?0L:packedLight.length))*4L) + (opaqueAtlasUv==null?0:opaqueAtlasUv.bytes()) + (opaqueColors==null?0:opaqueColors.length*4L) + (indices == null ? 0L : indices.length * 4L) + frames.bytes() + (emissiveVertices == null ? 0L : emissiveVertices.size()/8L)+(roughness==null?0:roughness.ownedArrayBytes()); }
+    public long ownedArrayBytes() {
+        return (vertices!=null?vertices.length:(sharedPositions.length+(packedLight==null?0L:packedLight.length))*4L)
+                +(opaqueAtlasUv==null?0:opaqueAtlasUv.bytes())+(opaqueColors==null?0:opaqueColors.length*4L)
+                +(indices==null?0L:indices.length*4L)+frames.bytes()+(emissiveVertices==null?0L:emissiveVertices.size()/8L)
+                +(roughness==null?0:roughness.ownedArrayBytes())+(displayExtra==null?0:displayExtra.ownedArrayBytes());
+    }
 }

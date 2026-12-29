@@ -100,7 +100,10 @@ public final class ModelPartGeometry {
     /** Only the throwaway vertex output of the CPU shadow supplement can be omitted. */
     public static boolean shadowOutput(VertexConsumer consumer){return scope!=null&&scope.shadowOutput==consumer;}
     public static boolean capture(BakedPart part,List<ModelPart.Cube> cubes,PoseStack.Pose pose,int color){
-        if(scope==null||scope.material==null||!FeatureGeometry.worldFrame()||cubes.isEmpty()||!RigidFeatureCapture.canCapture())return false;
+        // Visible draws must use their final animated, tinted, light-mapped
+        // vertices. The rigid cache intentionally omits RGB and per-vertex light
+        // and is only valid for the non-displayed shadow supplement.
+        if(scope==null||scope.shadowOutput==null||scope.material==null||!FeatureGeometry.worldFrame()||cubes.isEmpty()||!RigidFeatureCapture.canCapture())return false;
         long started=top.ceroxe.mcvulkanrt.diagnostics.ComponentTiming.start();
         try {
         int alpha=color>>>24;

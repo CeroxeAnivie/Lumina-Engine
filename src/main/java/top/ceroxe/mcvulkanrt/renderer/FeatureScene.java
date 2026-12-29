@@ -40,6 +40,7 @@ final class FeatureScene {
     }
     private static final class Entry {
         final Object key;
+        FeatureGeometry.Part displayPart;
         ResidentFeatureGeometry.Mesh mesh,submittedMesh;
         AffineTransform transform, submittedTransform;
         PrimitiveInstance primitive;
@@ -205,11 +206,43 @@ final class FeatureScene {
                 Collections.unmodifiableMap(new HashMap<>(sampledImages)));
     }
     boolean sameCapture(FeatureGeometry.Frame frame){return selectionFrame==frame;}
+    // Slots are the exact pN namespace of the submitted FramePrimitiveBatch, not
+    // an index in the capture (which may have been reordered by mesh parking).
+    long[] worldDrawIds(FeatureGeometry.Frame frame){
+        if(frame==null||!frame.complete()||frame!=selectionFrame||frame.parts().size()!=selected.size()
+                ||framePrimitives.size()!=primitiveSlots.size())return null;
+        long[] result=new long[selected.size()];int used=0;
+        for(int slot=0;slot<primitiveSlots.size();++slot){
+            var entry=primitiveSlots.get(slot);
+            if(entry.seen!=epoch)continue;
+            if(entry.displayPart==null||!FeatureGeometry.displayPart(entry.displayPart))continue;
+            var material=entry.displayPart.material();
+            if(used==result.length||material==null||entry.primitive==null||entry.primitive.visibilityMask()==0
+                    ||entry.primitive.meshAssetId()!=entry.mesh.id||!entry.primitive.transform().equals(entry.transform))return null;
+            int mode=switch(material.surface().mode()){
+                case OPAQUE -> 0;
+                case MASKED -> 4;
+                case TRANSLUCENT -> 8;
+                default -> -1;
+            };
+            if(mode<0)return null;
+            result[used++]=((long)(17|mode|(material.doubleSided()?0:2))<<56)|slot;
+        }
+        int expected=0;
+        for(var part:frame.parts())if(FeatureGeometry.displayPart(part))expected++;
+        return used==expected&&FeatureGeometry.sealDraws(frame)?Arrays.copyOf(result,used):null;
+    }
     boolean stillSelected(Selection previous,FeatureGeometry.Frame frame,CameraFrame camera,AtlasReader atlas,TerrainFrame terrain){
         if(!previous.complete()||!frame.complete()||previous.materials()!=materialRevision)return false;
         if(selectionFrame!=frame&&!poll(frame,camera,atlas,terrain))return false;
         if(!previous.matches(selected,selectedPoses,materialRevision))return false;
         if(!previous.images().equals(sampledImages))return false;
+        return currentMaterials();
+    }
+    boolean currentWorldCapture(FeatureGeometry.Frame frame){
+        return frame==selectionFrame&&frame!=null&&frame.complete()&&currentMaterials();
+    }
+    private boolean currentMaterials(){
         for(var entry:sampledImages.entrySet()){
             var key=entry.getKey();var sample=entry.getValue();var image=sample.image();
             if(image!=images.get(key))return false;
@@ -373,7 +406,7 @@ final class FeatureScene {
                 entry.mesh=geometry;
             }else residents.touch(geometry);
             if(previous!=null&&previous!=geometry)residents.supersede(previous);
-            entry.transform=selectedPoses.get(selectedIndex);entry.seen=epoch;
+            entry.transform=selectedPoses.get(selectedIndex);entry.seen=epoch;entry.displayPart=part;
         }
         ComponentTiming.end("entity.sceneIdentityAndAssets",stage);
         ComponentTiming.count("entity.materialResolutions",materialResolutions);
@@ -465,8 +498,8 @@ final class FeatureScene {
             transaction.upsert(TextureAsset.builder(material.id,image.width,image.height).pixelsRgba8(pixels)
                     .colorSpace(TextureAsset.ColorSpace.SRGB).filter(TextureAsset.Filter.NEAREST).build());
             builder.baseColorTextureId(material.id);
-            if(source.texture()!=null&&image.gpu instanceof com.mojang.blaze3d.textures.GpuTexture gpu&&!(image.texture instanceof net.minecraft.client.renderer.texture.DynamicTexture)){
-                maps=SurfaceRoughness.standalone(Minecraft.getInstance().getResourceManager(),source.texture(),image.width,image.height,material.id+1,gpu);
+            if(source.texture()!=null&&image.gpu instanceof com.mojang.blaze3d.textures.GpuTexture&&!(image.texture instanceof net.minecraft.client.renderer.texture.DynamicTexture)){
+                maps=SurfaceRoughness.standalone(Minecraft.getInstance().getResourceManager(),source.texture(),image.width,image.height,material.id+1);
                 if(!maps.mapped())builder.roughness(maps.factor()).metallic(maps.metal());
                 maps.apply(builder);maps.publish(transaction);maps.accepted();
             }
@@ -479,6 +512,7 @@ final class FeatureScene {
         boolean retired=false;
         for(var entry:primitiveSlots){
             if(entry.seen!=epoch-1)continue;
+            entry.displayPart=null;
             if(parkedSlotLimit!=0&&!(entry.key instanceof FallbackKey))parkedSlots.add(entry);
             else{retireSlot(entry);retired=true;}
         }

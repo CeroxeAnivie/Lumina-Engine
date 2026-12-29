@@ -26,7 +26,7 @@ final class GlProgramCache {
         var caps=GL.getCapabilities();
         if(!(caps.OpenGL41||caps.GL_ARB_get_program_binary)||glGetInteger(GL_NUM_PROGRAM_BINARY_FORMATS)==0){directory=null;return;}
         String target="gl-v1\n"+glGetString(GL_VENDOR)+'\n'+glGetString(GL_RENDERER)+'\n'+glGetString(GL_VERSION)+'\n'
-                +glGetString(GL_SHADING_LANGUAGE_VERSION)+'\n'+PrecompiledDisplayShaders.cutoutSupport(caps).spirvInterlock();
+                +glGetString(GL_SHADING_LANGUAGE_VERSION);
         String driver=HexFormat.of().formatHex(hash.digest(target.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         directory=RuntimeCache.root(System.getProperties(),FabricLoader.getInstance().getGameDir()).resolve("OpenGLProgramCache").resolve(driver);
         try{Files.createDirectories(directory);}catch(IOException e){disableWrite(e);}

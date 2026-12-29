@@ -69,7 +69,6 @@ public final class ClientBlockLights {
 
     public static void register() {
         ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> {
-            top.ceroxe.mcvulkanrt.bridge.WorldBounceField.invalidateColumn(level,chunk.getPos().x(),chunk.getPos().z());
             if (level != world) { reset(); world = level; }
             chunks.put(chunk.getPos(), chunk);
             columnChanges[columnSlot(chunk.getPos().x(),chunk.getPos().z())]++;
@@ -78,7 +77,7 @@ public final class ClientBlockLights {
             pending.put(chunk.getPos(), new Scan(chunk));
         });
         ClientChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> {
-            if (level == world && chunks.remove(chunk.getPos(), chunk)) retireColumn(level,chunk);
+            if (level == world && chunks.remove(chunk.getPos(), chunk)) retireColumn(chunk);
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> reset());
         ClientTickEvents.END_CLIENT_TICK.register(client -> scanPending());
@@ -88,14 +87,13 @@ public final class ClientBlockLights {
     public static void forgetColumn(ClientLevel level, ChunkPos position) {
         if (level != world) return;
         var chunk = chunks.remove(position);
-        if (chunk != null) retireColumn(level,chunk);
+        if (chunk != null) retireColumn(chunk);
     }
 
-    private static void retireColumn(ClientLevel level, LevelChunk chunk) {
+    private static void retireColumn(LevelChunk chunk) {
         var pos = chunk.getPos();
         pending.remove(pos);
         columnChanges[columnSlot(pos.x(),pos.z())]++;
-        top.ceroxe.mcvulkanrt.bridge.WorldBounceField.invalidateColumn(level,pos.x(),pos.z());
         beaconChunks.remove(pos);
         INDEX.removeChunk(pos.x(),pos.z(),chunk.getMinSectionY(),chunk.getSections().length);
     }

@@ -59,7 +59,6 @@ public final class SectionUniformBatch {
         int source = index * ROW_WORDS, target = destination.position();
         destination.put(target, viewBytes, 0, VISIBILITY);
         destination.putInt(target + VISIBILITY, sections[source + 3]);
-        if(VisibleSurfaceHints.ENABLED&&TerrainBridge.capturesVisibleSurface())destination.putInt(target+68,RasterOwnerTable.drawBase(index));
         destination.putInt(target + ATLAS, atlasWidth).putInt(target + ATLAS + 4, atlasHeight);
         destination.putInt(target + ORIGIN, sections[source]).putInt(target + ORIGIN + 4, sections[source + 1])
                 .putInt(target + ORIGIN + 8, sections[source + 2]);

@@ -22,7 +22,7 @@ public final class SurfaceRoughness {
     }
     public static Identifier specularTexture(Identifier base){return LabPbr.sibling(base,"_s");}
     public static Identifier normalTexture(Identifier base){return LabPbr.sibling(base,"_n");}
-    static Sample defaults(Identifier base){return new Sample(base,0,0,0,null,null,null,null,null);}
+    static Sample defaults(Identifier base){return new Sample(base,0,0,0,null,null,null,null);}
     private static final float[] LINEAR=new float[256];
     static {for(int i=0;i<256;i++){float s=i/255f;LINEAR[i]=s<=.04045f?s/12.92f:(float)Math.pow((s+.055f)/1.055f,2.4);}}
     static short surfaceChannels(int argb){return (short)(((255-(argb>>>16&255))<<8)|((argb>>>8&255)>=230?255:0));}
@@ -46,12 +46,10 @@ public final class SurfaceRoughness {
         private final boolean hasSpec,hasNormal,hasEmission,uniform;
         private LabPbr.Sheet spec,normal,base;
         private SpritePixels sprite;
-        private Object rasterKey;
         private TextureAsset pendingSpec,pendingNormal,pendingEmission;
         private long specState,normalState,baseState;
         private boolean initialized;
-        private Sample(Identifier name,long id,int w,int h,LabPbr.Sheet s,LabPbr.Sheet n,LabPbr.Sheet base,SpritePixels sprite,Object rasterKey){
-            this.rasterKey=rasterKey;
+        private Sample(Identifier name,long id,int w,int h,LabPbr.Sheet s,LabPbr.Sheet n,LabPbr.Sheet base,SpritePixels sprite){
             this.id=id;this.w=w;this.h=h;this.sprite=sprite;this.base=base;spec=s;normal=n;
             hasSpec=s!=null;hasNormal=n!=null;hasEmission=hasSpec&&s.emitting&&(base!=null||sprite!=null);
             uniform=hasSpec&&!s.animated()&&uniformOrm(s);
@@ -59,7 +57,7 @@ public final class SurfaceRoughness {
             factor=hasSpec?(uniform?(first>>>8&255)/255f:1):hasNormal?UNSPECIFIED:fallback(name);
             metal=hasSpec?(uniform?(first&255)/255f:1):hasNormal?0:metallic(name);
             update(animated()?LabPbr.tick():0);
-            if(!animated()){this.spec=null;this.normal=null;this.base=null;this.sprite=null;this.rasterKey=null;}
+            if(!animated()){this.spec=null;this.normal=null;this.base=null;this.sprite=null;}
         }
         private static boolean uniformOrm(LabPbr.Sheet sheet){
             int first=sheet.data[0]&0xffffff;
@@ -109,26 +107,17 @@ public final class SurfaceRoughness {
             long s=spec==null?0:spec.state(ticks),n=normal==null?0:normal.state(ticks);
             long b=!hasEmission?0:sprite!=null?sprite.mcvulkanrt$revision():base.state(ticks);
             boolean ds=spec!=null&&(!initialized||s!=specState);
-            byte[] rasterSpec=null,rasterNormal=null;
-            int depth=0;
             if(ds){
                 int sw=uniform?1:w,sh=uniform?1:h;
                 byte[] bytes=new byte[Math.multiplyExact(sw*sh,4)];
-                if(LabPbrAtlas.contains(rasterKey))rasterSpec=new byte[Math.multiplyExact(w*h,4)];
-                for(int y=0,i=0;y<h;y++)for(int x=0;x<w;x++,i+=4){
-                    int raw=spec.sample(x,y,w,h,s);
-                    if(rasterSpec!=null)put(rasterSpec,i,raw);
-                    if(!uniform||i==0)put(bytes,i,orm(raw));
-                }
+                for(int y=0,i=0;y<sh;y++)for(int x=0;x<sw;x++,i+=4)put(bytes,i,orm(spec.sample(x,y,w,h,s)));
                 pendingSpec=SurfaceRoughness.texture(id,sw,sh,bytes);
             }
             if(normal!=null&&(!initialized||n!=normalState)){
                 byte[] bytes=new byte[Math.multiplyExact(w*h,4)];
-                depth=normal.writeNormal(bytes,w,h,n);
+                normal.writeNormal(bytes,w,h,n);
                 pendingNormal=SurfaceRoughness.texture(id+1,w,h,bytes);
-                rasterNormal=bytes;
             }
-            if(rasterNormal!=null||rasterSpec!=null)LabPbrAtlas.queue(rasterKey,rasterNormal,rasterSpec,depth);
             if(hasEmission&&(ds||!initialized||b!=baseState)){
                 byte[] bytes=new byte[Math.multiplyExact(w*h,4)];
                 if(sprite!=null)sprite.mcvulkanrt$writeRgba(w,h,true,bytes);
@@ -150,14 +139,13 @@ public final class SurfaceRoughness {
         var n=LabPbr.sidecar(resources,base,width,height,clock,false,source);
         if(s==null&&n==null)return defaults(MaterialSource.vanilla(resources,base,sprite)?base:null);
         var color=s!=null&&s.emitting&&sprite==null?LabPbr.load(resources,base,width,height,clock,false):null;
-        return new Sample(base,id,width,height,s,n,color,sprite,sprite);
+        return new Sample(base,id,width,height,s,n,color,sprite);
     }
-    public static Sample standalone(ResourceManager resources,Identifier base,int w,int h,long id,com.mojang.blaze3d.textures.GpuTexture gpu){
+    public static Sample standalone(ResourceManager resources,Identifier base,int w,int h,long id){
         var s=LabPbr.load(resources,specularTexture(base),w,h,null,true);
         var n=LabPbr.load(resources,normalTexture(base),w,h,null,false);
         if(s==null&&n==null)return defaults(MaterialSource.vanilla(resources,base,null)?base:null);
-        LabPbrAtlas.standalone(gpu,w,h);
         var color=s!=null&&s.emitting?LabPbr.load(resources,base,w,h,null,false):null;
-        return new Sample(base,id,w,h,s,n,color,null,gpu);
+        return new Sample(base,id,w,h,s,n,color,null);
     }
 }

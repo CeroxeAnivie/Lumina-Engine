@@ -30,16 +30,8 @@ final class LabPbr {
             emitting=emits;
         }
         boolean animated(){return parent!=null||frames.length>1;}
-        // The display page only needs a depth bound for non-flat frames. Collect it
-        // while writing the same RGBA bytes used for RT; don't rescan on upload.
-        int writeNormal(byte[] rgba,int w,int h,long state){
-            int low=255,high=0;
-            for(int y=0,i=0;y<h;y++)for(int x=0;x<w;x++,i+=4){
-                int pixel=sample(x,y,w,h,state),a=pixel>>>24;
-                SurfaceRoughness.put(rgba,i,pixel);
-                low=Math.min(low,a);high=Math.max(high,a);
-            }
-            return high==low?0:255-low;
+        void writeNormal(byte[] rgba,int w,int h,long state){
+            for(int y=0,i=0;y<h;y++)for(int x=0;x<w;x++,i+=4)SurfaceRoughness.put(rgba,i,sample(x,y,w,h,state));
         }
         // Pack current and next cell with interpolation fraction, with no frame-path allocation.
         long state(long ticks){
@@ -62,19 +54,6 @@ final class LabPbr {
             int b=data[pixel+next%columns*width+next/columns*height*stride];
             return mix(a,b,weight,spec);
         }
-    }
-    private static int group(int channel,int v){
-        return switch(channel){case 1->Math.max(0,v-229);case 2->v<65?0:1;default->v==255?1:0;};
-    }
-    static int reduceCode(int channel,int a,int b,int c,int d){
-        int i=group(channel,a),j=group(channel,b),k=group(channel,c),l=group(channel,d);
-        if(i==j&&i==k&&i==l)return (a+b+c+d+2)>>2;
-        int winner=i;
-        if(i!=j&&i!=k&&i!=l){if(j==k||j==l)winner=j;else if(k==l)winner=k;}
-        int sum=0,n=0;
-        if(i==winner){sum+=a;n++;}if(j==winner){sum+=b;n++;}
-        if(k==winner){sum+=c;n++;}if(l==winner){sum+=d;n++;}
-        return (sum+n/2)/n;
     }
     // Never interpolate across conductor IDs, porosity/SSS or the no-emission sentinel.
     static int mix(int a,int b,int weight,boolean spec){

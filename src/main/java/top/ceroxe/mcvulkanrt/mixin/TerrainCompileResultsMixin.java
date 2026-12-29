@@ -13,13 +13,10 @@ import top.ceroxe.mcvulkanrt.bridge.OpticalMediumMesh;
 import top.ceroxe.mcvulkanrt.bridge.TerrainCompileSnapshot;
 
 @Mixin(SectionCompiler.Results.class)
-abstract class TerrainCompileResultsMixin implements TerrainCompileSnapshot, OpticalFallbackMesh.Owner,top.ceroxe.mcvulkanrt.bridge.LiquidMesh.Owner {
+abstract class TerrainCompileResultsMixin implements TerrainCompileSnapshot, OpticalFallbackMesh.Owner {
     @Unique private OpticalFallbackMesh mcvulkanrt$opticalFallback = OpticalFallbackMesh.EMPTY;
     @Override public OpticalFallbackMesh mcvulkanrt$opticalFallback() { return mcvulkanrt$opticalFallback; }
     @Override public void mcvulkanrt$opticalFallback(OpticalFallbackMesh mesh) { mcvulkanrt$opticalFallback = mesh; }
-    @Unique private top.ceroxe.mcvulkanrt.bridge.LiquidMesh mcvulkanrt$liquid=top.ceroxe.mcvulkanrt.bridge.LiquidMesh.EMPTY;
-    @Override public top.ceroxe.mcvulkanrt.bridge.LiquidMesh mcvulkanrt$liquid(){return mcvulkanrt$liquid;}
-    @Override public void mcvulkanrt$liquid(top.ceroxe.mcvulkanrt.bridge.LiquidMesh mesh){mcvulkanrt$liquid=mesh;}
     @Unique private CompiledTerrain.Snapshot mcvulkanrt$terrain;
     @Override public void mcvulkanrt$prepareTerrain(List<OpticalMediumMesh> opticalMedia){
         if(mcvulkanrt$terrain==null)mcvulkanrt$terrain=CompiledTerrain.capture((SectionCompiler.Results)(Object)this,opticalMedia);
@@ -33,5 +30,5 @@ abstract class TerrainCompileResultsMixin implements TerrainCompileSnapshot, Opt
         if(mcvulkanrt$terrain!=null)mcvulkanrt$terrain=mcvulkanrt$terrain.sharingUnchangedLayers(previous);
     }
     @Inject(method="release",at=@At("HEAD"))
-    private void releaseTerrain(CallbackInfo ci){mcvulkanrt$terrain=null;mcvulkanrt$liquid=top.ceroxe.mcvulkanrt.bridge.LiquidMesh.EMPTY;mcvulkanrt$opticalFallback=OpticalFallbackMesh.EMPTY;}
+    private void releaseTerrain(CallbackInfo ci){mcvulkanrt$terrain=null;mcvulkanrt$opticalFallback=OpticalFallbackMesh.EMPTY;}
 }

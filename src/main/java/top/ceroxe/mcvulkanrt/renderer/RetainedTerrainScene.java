@@ -22,6 +22,8 @@ final class RetainedTerrainScene {
         SlotTransfer transfer;
         boolean hidden,fullOpaqueCoverage;
         MeshConverter.Residency.Lease geometry;long seen;BlockLightIndex.SectionRange bounds;boolean recyclable,emissive;
+        MeshConverter.Residency.Lease displayExtra,cameraView;
+        long extraId,cameraId;boolean displayOnly;
         Node(long id,TerrainFrame.Location location){this.id=id;place(location);}
         void place(TerrainFrame.Location location){
             this.location=location;
@@ -44,6 +46,11 @@ final class RetainedTerrainScene {
         void clear(){for(var axis:axes)axis.clear();}
     }
     private final Map<TerrainFrame.Location,Node> nodes=new HashMap<>();
+    // Optical resource packs may replace a whole section with one volume. Its
+    // display face still exists even when no regular terrain draw was admitted.
+    // Use a distinct namespace to avoid aliasing another mesh at the same origin.
+    private final Map<TerrainFrame.Location,Node> modelNodes=new LinkedHashMap<>();
+    private long modelEpoch;
     private final Set<Node> windOverhangs=new HashSet<>(),windNearby=new HashSet<>(),windDirty=new HashSet<>();
     private TerrainWind.Frame previousWind=TerrainWind.Frame.STILL;
     private final ParkedLeaves<TerrainFrame.Location,Node> parked=new ParkedLeaves<>(192,16L*1024*1024);
@@ -66,10 +73,12 @@ final class RetainedTerrainScene {
     }
     boolean synchronize(TerrainFrame frame,AtlasReader atlas,SceneTransaction.Builder transaction,TerrainWind.Frame wind){
         attributes.clear();
+        boolean modelChanged=synchronizeModels(atlas,transaction);
         var delta=frame.sceneDelta();
         if(frame.sections()==previous&&(delta==null?publicationOwner==null:delta.owner()==publicationOwner&&delta.revision()==publicationRevision)){
             ComponentTiming.count("scene.residentStableFrames",1);
-            boolean changed=synchronizeWind(wind,transaction);
+            boolean changed=modelChanged|synchronizeWind(wind,transaction);
+            if(modelChanged)meshes.flush(transaction);
             if(!retireParked(false,transaction))return changed;
             meshes.flush(transaction);return true;
         }
@@ -81,13 +90,13 @@ final class RetainedTerrainScene {
                 phase.inputSections=incremental?delta.upserts().size():frame.sections().size();
                 phase.removedSections=incremental?delta.removals().size():0;
             }
-            boolean changed=false;epoch++;
+            boolean changed=modelChanged;epoch++;
             if(incremental){
                 for(var key:delta.removals()){
                     var node=nodes.remove(key);if(node==null)continue;
                     boolean hadTorchFaces=torchEmitters.remove(key);
                     var ticket=delta.rotations().get(key.sectionKey());
-                    if(ticket!=null&&!hadTorchFaces&&!node.emissive&&!usesTorchMaterial(node,atlas)
+                    if(ticket!=null&&node.displayExtra==null&&node.cameraView==null&&!node.displayOnly&&!hadTorchFaces&&!node.emissive&&!usesTorchMaterial(node,atlas)
                             &&parked.park(key,node,ticket,node.geometry.payloadBytes())){
                         if(node.location.layer()==CUTOUT){
                             windDirty.remove(node);windNearby.remove(node);windOverhangs.remove(node);
@@ -157,6 +166,34 @@ final class RetainedTerrainScene {
             range=bounds.range();previous=frame.sections();publicationOwner=delta==null?null:delta.owner();publicationRevision=delta==null?0:delta.revision();
             return changed;
         }finally{newlyParked.clear();ComponentTiming.end("scene.residentDelta",started);}
+    }
+    private boolean synchronizeModels(AtlasReader atlas,SceneTransaction.Builder transaction){
+        ++modelEpoch;boolean changed=false;
+        for(var section:OpticalFallbackDraw.worldSections()){
+            var mesh=section.mesh();var key=section.location();
+            var node=modelNodes.get(key);
+            if(node==null){node=new Node(nextInstance++,key);modelNodes.put(key,node);}
+            if(node.seen==modelEpoch)throw new IllegalStateException("Duplicate visible optical section");
+            node.seen=modelEpoch;
+            boolean replace=node.sourceId!=mesh.id||node.materialAtlas!=atlas||node.materialEpoch!=atlas.generation();
+            if(replace){
+                long id=node.geometry!=null&&node.geometry.users()==1?node.geometry.asset().id():nextMesh++;
+                node.geometry=meshes.replace(node.geometry,MeshConverter.displayModel(mesh,atlas,id));
+                node.materialAtlas=atlas;node.materialEpoch=atlas.generation();node.sourceId=mesh.id;
+                transaction.upsert(SceneInstance.builder(node.id,node.geometry.asset().id()).transform(node.transform)
+                    .visibilityMask(16).castsShadow(false).build());
+                changed=true;
+            }
+            if(replace||node.visibility!=section.visibility()){
+                node.visibility=section.visibility();
+                attributes.add(new NativeLightingPublication.Instance(node.id,0,Math.clamp(node.visibility,0f,1f),0,1,1,0,0));
+            }
+        }
+        for(var it=modelNodes.values().iterator();it.hasNext();){
+            var node=it.next();if(node.seen==modelEpoch)continue;
+            transaction.removeInstance(node.id);meshes.releaseDeparted(node.geometry);it.remove();changed=true;
+        }
+        return changed;
     }
     private static boolean recyclable(TerrainMesh mesh){
         return mesh.layer==net.minecraft.client.renderer.chunk.ChunkSectionLayer.SOLID&&!mesh.hasEmissiveVertices();
@@ -257,10 +294,35 @@ final class RetainedTerrainScene {
                     windOverhangs.add(node);
                 else windOverhangs.remove(node);
                 windDirty.add(node);
-            }else if(fresh||moved||node.geometry.asset().id()!=boundMesh){
-                int rayMask=rayMask(source.layer.translucent());
-                transaction.upsert(SceneInstance.builder(node.id,node.geometry.asset().id()).transform(node.transform).visibilityMask(rayMask).build());
+            }else if(fresh||moved||node.geometry.asset().id()!=boundMesh||node.displayOnly!=source.displayOnly()){
+                int rayMask=source.displayOnly()?16:rayMask(source.layer.translucent());
+                transaction.upsert(SceneInstance.builder(node.id,node.geometry.asset().id()).transform(node.transform)
+                        .castsShadow(!source.displayOnly()).visibilityMask(rayMask).build());
                 changed=true;
+            }
+            long viewId=node.cameraView!=null&&node.cameraView.users()==1?node.cameraView.asset().id():nextMesh;
+            var view=MeshConverter.cameraMaterials(source,atlas,node.geometry.asset(),viewId);
+            if(view!=null){
+                if(viewId==nextMesh)++nextMesh;
+                if(node.cameraId==0)node.cameraId=nextInstance++;
+                node.cameraView=meshes.replace(node.cameraView,view);
+                transaction.upsert(SceneInstance.builder(node.cameraId,node.cameraView.asset().id()).transform(node.transform)
+                        .castsShadow(false).visibilityMask(16).build());
+                changed=true;
+            }else if(node.cameraView!=null){
+                transaction.removeInstance(node.cameraId);meshes.releaseDeparted(node.cameraView);
+                node.cameraView=null;node.cameraId=0;changed=true;
+            }
+            if(source.displayExtra()!=null){
+                if(node.extraId==0)node.extraId=nextInstance++;
+                long id=node.displayExtra!=null&&node.displayExtra.users()==1?node.displayExtra.asset().id():nextMesh++;
+                node.displayExtra=meshes.replace(node.displayExtra,MeshConverter.convert(source.displayExtra(),atlas,id));
+                transaction.upsert(SceneInstance.builder(node.extraId,node.displayExtra.asset().id()).transform(node.transform)
+                        .castsShadow(false).visibilityMask(16).build());
+                changed=true;
+            }else if(node.displayExtra!=null){
+                transaction.removeInstance(node.extraId);meshes.releaseDeparted(node.displayExtra);
+                node.displayExtra=null;node.extraId=0;changed=true;
             }
             node.source=new WeakReference<>(source);node.sourceId=source.id;node.fingerprint=source.shadowFingerprint;
             if(!exactWake&&!relit)torchEmitters.replace(section,atlas);
@@ -277,7 +339,9 @@ final class RetainedTerrainScene {
         }
         boolean fullOpaqueCoverage=source.layer==net.minecraft.client.renderer.chunk.ChunkSectionLayer.SOLID
                 && !source.hasEmissiveVertices();
-        if(fresh||moved||waking||node.visibility!=section.visibility()||node.fullOpaqueCoverage!=fullOpaqueCoverage){
+        if(fresh||moved||waking||node.visibility!=section.visibility()||node.fullOpaqueCoverage!=fullOpaqueCoverage
+                ||node.displayOnly!=source.displayOnly()||node.displayExtra!=null||node.cameraView!=null){
+            node.displayOnly=source.displayOnly();
             node.fullOpaqueCoverage=fullOpaqueCoverage;
             node.visibility=section.visibility();
             int roles=SHADOW|DOUBLE_SIDED_SHADOW;
@@ -288,7 +352,11 @@ final class RetainedTerrainScene {
                 // the terrain pipeline discarded cannot supply its lighting.
                 if(source.layer.pipeline().isCull())roles|=CULL_RECEIVER_BACKFACES;
             }
-            attributes.add(new NativeLightingPublication.Instance(node.id,roles,
+            attributes.add(new NativeLightingPublication.Instance(node.id,node.displayOnly?0:roles,
+                Math.max(0,node.visibility),0,1,1,0,0));
+            if(node.displayExtra!=null)attributes.add(new NativeLightingPublication.Instance(node.extraId,0,
+                Math.max(0,node.visibility),0,1,1,0,0));
+            if(node.cameraView!=null)attributes.add(new NativeLightingPublication.Instance(node.cameraId,0,
                 Math.max(0,node.visibility),0,1,1,0,0));
         }
         node.seen=epoch;return changed;
@@ -299,6 +367,8 @@ final class RetainedTerrainScene {
     private void remove(Node node,SceneTransaction.Builder transaction){
         windDirty.remove(node);windNearby.remove(node);windOverhangs.remove(node);
         if(node.wind!=null&&node.wind.published)transaction.removeMesh(node.wind.id);
+        if(node.displayExtra!=null){transaction.removeInstance(node.extraId);meshes.releaseDeparted(node.displayExtra);}
+        if(node.cameraView!=null){transaction.removeInstance(node.cameraId);meshes.releaseDeparted(node.cameraView);}
         transaction.removeInstance(node.id);meshes.releaseDeparted(node.geometry);bounds.change(node.bounds,-1);
         ComponentTiming.count("scene.residentRetired",1);
     }
@@ -351,10 +421,38 @@ final class RetainedTerrainScene {
         }
         windDirty.clear();return changed;
     }
-    long rasterOwner(TerrainFrame.Location at,long source){
-        var node=nodes.get(at);
-        return node!=null&&!node.hidden&&node.sourceId==source&&node.fullOpaqueCoverage&&node.visibility==1f
-                &&node.geometry!=null&&node.wind==null?node.id:0;
+    // A resident section may only be an off-screen caster. Consume the actual
+    // camera selection, never reconstruct this list from the acceleration structure.
+    long[] worldDrawIds(List<TerrainFrame.Section> admitted){
+        if(admitted==null||!OpticalFallbackDraw.worldSupported())return null;
+        long[] ids=new long[Math.addExact(Math.multiplyExact(admitted.size(),2),modelNodes.size())];int count=0;
+        for(var node:modelNodes.values()){
+            if(node.seen!=modelEpoch||node.geometry==null||node.id>>>56!=0||!Float.isFinite(node.visibility))return null;
+            if(node.visibility<=0)continue;
+            var layer=node.location.layer();
+            int flags=1|(layer.pipeline().isCull()?2:0)|(layer==CUTOUT?4:0)|(layer.translucent()?8:0);
+            ids[count++]=node.id|((long)flags<<56);
+        }
+        for(var section:admitted){
+            var mesh=section.mesh();var node=nodes.get(section.location());
+            if(node==null||node.hidden||node.sourceId!=mesh.id||node.geometry==null||node.id<=0||node.id>>>56!=0
+                    ||node.visibility!=section.visibility()||!Float.isFinite(node.visibility))return null;
+            if(mesh.vertexCount==0||node.visibility<=0)continue;
+            var asset=node.geometry.asset();
+            if(asset.triangleCount()*3!=mesh.indexCount()||asset.vertexCount()!=mesh.vertexCount
+                    ||asset.textureCoordinates().remaining()!=mesh.vertexCount*2)return null;
+            if(mesh.cutout&&node.boundCutout<0)return null;
+            int flags=1|(mesh.layer.pipeline().isCull()?2:0)|(mesh.cutout?4:0)|(mesh.layer.translucent()?8:0);
+            long cameraOwner=node.cameraView==null?node.id:node.cameraId;
+            if(cameraOwner<=0||cameraOwner>>>56!=0)return null;
+            ids[count++]=cameraOwner|((long)flags<<56);
+            if((node.displayExtra==null)!=(mesh.displayExtra()==null))return null;
+            if(node.displayExtra!=null){
+                if(node.extraId<=0||node.extraId>>>56!=0||node.displayExtra.asset().triangleCount()*3!=mesh.displayExtra().indexCount())return null;
+                ids[count++]=node.extraId|((long)flags<<56);
+            }
+        }
+        return count==ids.length?ids:Arrays.copyOf(ids,count);
     }
     List<NativeLightingPublication.Instance> attributes(){return attributes;}
     List<OpticalTriangleEmitter> opticalTriangleEmitters(AtlasReader atlas){return torchEmitters.snapshot(atlas);}
@@ -363,5 +461,5 @@ final class RetainedTerrainScene {
     int parkedCount(){return parked.size();}
     long parkedBytes(){return parked.bytes()+wakeSourceBytes;}
     long exactSourceWakes(){return exactSourceWakes;}
-    void reset(){nodes.clear();windOverhangs.clear();windNearby.clear();windDirty.clear();previousWind=TerrainWind.Frame.STILL;parked.clear();slotTargets.clear();wakeSourceBytes=exactSourceWakes=0;meshes.reset();torchEmitters.reset();bounds.clear();attributes.clear();previous=null;range=null;epoch=publicationRevision=0;publicationOwner=null;}
+    void reset(){modelNodes.clear();modelEpoch=0;nodes.clear();windOverhangs.clear();windNearby.clear();windDirty.clear();previousWind=TerrainWind.Frame.STILL;parked.clear();slotTargets.clear();wakeSourceBytes=exactSourceWakes=0;meshes.reset();torchEmitters.reset();bounds.clear();attributes.clear();previous=null;range=null;epoch=publicationRevision=0;publicationOwner=null;}
 }

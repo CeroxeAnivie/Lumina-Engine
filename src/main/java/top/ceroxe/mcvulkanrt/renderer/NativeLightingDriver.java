@@ -1,22 +1,19 @@
 package top.ceroxe.mcvulkanrt.renderer;
 
-import java.time.Duration;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.locks.LockSupport;
 import top.ceroxe.mcvulkanrt.RenderStatus;
-import top.ceroxe.mcvulkanrt.bridge.LightingFrameCopy;
 import top.ceroxe.mcvulkanrt.bridge.OpticalDiagnostics;
-import top.ceroxe.mcvulkanrt.diagnostics.ComponentTiming;
 import top.ceroxe.mcvulkanrt.diagnostics.StageTiming;
 import top.ceroxe.mcvulkanrt.lighting.BlockLightIndex;
 import top.ceroxe.rt.renderer.api.*;
 import top.ceroxe.rt.renderer.rtxpt.RtxptRenderers;
-import top.ceroxe.rt.renderer.rtxpt.RtxptVisibleSurfaceAccess;
-import top.ceroxe.rt.renderer.rtxpt.VisibleSurfaceShadowTarget;
 import top.ceroxe.rt.renderer.rtxpt.RtxptDiagnosticAccess;
 import top.ceroxe.rt.renderer.rtxpt.RtxptDiagnostics;
+import top.ceroxe.rt.renderer.rtxpt.RtxptWorldAccess;
+import top.ceroxe.rt.renderer.rtxpt.RtxptWorldFrameLease;
 
 /** One producer task per actual trace; leases cross to GL once, with GPU fences intact. */
 final class NativeLightingDriver implements AutoCloseable {
@@ -26,7 +23,6 @@ final class NativeLightingDriver implements AutoCloseable {
         boolean completed;
     }
     private static final long STARTUP_SAMPLE_INTERVAL_NANOS = 250_000_000L;
-    private static final long STARTUP_FRAME_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(30);
     private static final String OPENING_STAGE = "创建原生 RTXPT 会话";
     private enum StartupStage {
         INITIAL("等待上一个 RTXPT 会话释放", 0, 8), OPENING(OPENING_STAGE, 8, 15),
@@ -49,14 +45,10 @@ final class NativeLightingDriver implements AutoCloseable {
     }
     private final Path runtimeCacheRoot;
     NativeLightingDriver(Path runtimeCacheRoot){this.runtimeCacheRoot=Objects.requireNonNull(runtimeCacheRoot);}
-    record Packet(RenderFrameRequest request,LightingFrameLease lease) { }
-    private Thread ownerThread;
+    record WorldPacket(RenderFrameRequest request,Optional<RtxptWorldFrameLease> lease) { }
     private final ExecutorService owner=Executors.newSingleThreadExecutor(r->{
-        ownerThread=new Thread(r,"MCVulkanRT-RTXPT-owner");ownerThread.setDaemon(true);return ownerThread;
+        var thread=new Thread(r,"MCVulkanRT-RTXPT-owner");thread.setDaemon(true);return thread;
     });
-    private final Object handoff=new Object();
-    // The producer publishes the packet and its CPU ownership together. No native work runs under this lock.
-    private Packet published;
     private volatile boolean asyncClosing;
     private volatile boolean startupComplete;
     private volatile Future<?> opening;
@@ -73,35 +65,18 @@ final class NativeLightingDriver implements AutoCloseable {
     private RtxptDiagnosticAccess opticalDiagnosticAccess;
     private RtxptDiagnostics.NativeMonitor opticalNativeMonitor;
     private NativeLightingControl lighting;
-    private RtxptVisibleSurfaceAccess sharedSurface;
     private SparseLightingControl sparse;
     private NativeLightingPlan plan;
-    private long publishedGeneration;
     private volatile Throwable mutationFailure;
+    private volatile boolean worldBusy;
     private long revision;
-    private Future<Packet> current;
-    private CompletableFuture<Packet> offered;
-    private Future<Packet> displayCommit;
-    private static final boolean SCHEDULED_OUTPUT=Boolean.parseBoolean(System.getProperty("mcvulkanrt.scheduledLighting","true"));
-    private Packet retiring;
-    private Packet discardedPacket;
-    private volatile LightingFrameLease producerRelease;
-    private Future<RenderFrameRequest> discarding;
     private CompletableFuture<Void> asyncClose;
     private boolean closing;
     private volatile boolean closed;
 
     private void live(){
         if(closing)throw new IllegalStateException("Lighting driver is closing");
-        if(producerRelease!=null)throw new IllegalStateException("Previous lighting lease still requires producer release");
         if(mutationFailure!=null)throw new IllegalStateException("Rebuild lighting session after rejected scene or attribute publication",mutationFailure);
-    }
-    private void releaseProducerLease(LightingFrameLease lease){
-        try{lease.close();producerRelease=null;}
-        catch(RuntimeException|Error failure){producerRelease=lease;throw failure;}
-    }
-    private void rejectLease(LightingFrameLease lease,Throwable failure){
-        try{releaseProducerLease(lease);}catch(RuntimeException|Error cleanup){append(failure,cleanup);}
     }
     private void captureOpticalNativeEvents(long frameSequence,long sceneRevision){
         if(opticalNativeMonitor==null)return;
@@ -179,7 +154,7 @@ final class NativeLightingDriver implements AutoCloseable {
         startupStage=stage;
         top.ceroxe.mcvulkanrt.MCVulkanRTClient.LOG.info("RTXPT_STARTUP: stage={}",stage.label);
     }
-    void warmup(NativeLightingPlan initialPlan, int viewportWidth, int viewportHeight, CompletionStage<Void> predecessor){
+    void warmup(NativeLightingPlan initialPlan,int viewportWidth,int viewportHeight,CompletionStage<Void> predecessor){
         live();
         if(opening!=null||renderer!=null)return;
         opening=owner.submit(()->{
@@ -193,10 +168,11 @@ final class NativeLightingDriver implements AutoCloseable {
                 nativeSessionGeneration=RtxptRenderers.startupProgress().sessionGeneration();
                 if(asyncClosing)return null;
                 startupStage(StartupStage.PSO);
-                try(var span=StageTiming.cpu("startup.nativeWarmup",0,1)){submitWarmupFrame(initialPlan, viewportWidth, viewportHeight);}
+                try(var span=StageTiming.cpu("startup.nativeWarmup",0,1)){
+                    submitWorldWarmupFrame(initialPlan,viewportWidth,viewportHeight);
+                }
                 if(opticalDiagnosticAccess!=null)opticalNativeMonitor=opticalDiagnosticAccess.nativeDiagnosticMonitor();
                 if(slowFrames!=null)slowFrames.warmupComplete();
-                try(var span=StageTiming.cpu("startup.prewarmDirect",0,0)){RtxptRenderers.prewarmDirectChannelMaximum(renderer);}
                 recording.completed = true;
                 startupStage(StartupStage.WORLD_READY);
                 top.ceroxe.mcvulkanrt.MCVulkanRTClient.LOG.info("RTXPT_STARTUP_WARMUP_COMPLETE: width={}, height={}, nativeFrameSubmitted=true, leaseReturned=true",
@@ -234,15 +210,21 @@ final class NativeLightingDriver implements AutoCloseable {
             renderer=RtxptRenderers.openNativeLighting(TerrainRenderer.configuration(),requested,runtimeCacheRoot);
             startupStage(StartupStage.CONFIGURE);
             lighting=renderer.extension(NativeLightingControl.class).orElseThrow();
-            sharedSurface=renderer.extension(RtxptVisibleSurfaceAccess.class).orElse(null);
             sparse=renderer.extension(SparseLightingControl.class).orElseThrow();
             lighting.lightingReconstruction(NativeLightingReconstruction.NONE);
             plan=requested;
             var diagnostics=renderer.extension(RtxptDiagnosticAccess.class).orElseThrow();
             if(slowFrames!=null)slowFrames.initialize(diagnostics,owner);
-            else if(!OpticalDiagnostics.ENABLED)
-                diagnostics.diagnosticLevel(Boolean.getBoolean("mcvulkanrt.nativeGpuTiming")
-                        ?RtxptDiagnostics.Level.SUMMARY:RtxptDiagnostics.Level.OFF);
+            else if(!OpticalDiagnostics.ENABLED){
+                boolean timing=Boolean.getBoolean("mcvulkanrt.nativeGpuTiming");
+                // Calibrated producer-list markers require the adapter's DEEP recorder.
+                // Keep this out of the ordinary SUMMARY and all timed A/B sessions.
+                boolean calibration=Boolean.getBoolean("mcvulkanrt.nativeReadyClock");
+                if(calibration&&!timing)throw new IllegalArgumentException("Ready clock requires native GPU timing");
+                diagnostics.diagnosticLevel(calibration?RtxptDiagnostics.Level.DEEP:
+                        timing?RtxptDiagnostics.Level.SUMMARY:RtxptDiagnostics.Level.OFF);
+                if(calibration)top.ceroxe.mcvulkanrt.MCVulkanRTClient.LOG.info("RESOLVE_AUDIT_ACTIVE nativeReadyClock=true");
+            }
             if(OpticalDiagnostics.ENABLED){
                 diagnostics.diagnosticLevel(RtxptDiagnostics.Level.DEEP);
                 opticalDiagnosticAccess=diagnostics;
@@ -252,34 +234,18 @@ final class NativeLightingDriver implements AutoCloseable {
             throw failure;
         }
     }
-    private void submitWarmupFrame(NativeLightingPlan requested, int viewportWidth, int viewportHeight){
+    private void submitWorldWarmupFrame(NativeLightingPlan requested,int width,int height){
         var neutralResponse=new NativeLightingHostResponse(new float[NativeLightingHostResponse.SAMPLES]);
         lighting.publishLightingAttributes(new NativeLightingPublication(1,List.of(),List.of(),null,null,neutralResponse));
-        publishedGeneration=1;
-        var projection = startupProjection(viewportWidth, viewportHeight);
-        var frame=RenderFrameRequest.builder(1,requested.width(),requested.height(),CameraState.exactProjection(projection))
+        var raster=new org.joml.Matrix4f().setPerspective((float)Math.toRadians(70),(float)width/height,1000f,.05f,true);
+        var camera=top.ceroxe.mcvulkanrt.bridge.CameraFrame.create(1,width,height,raster,new org.joml.Matrix4f(),0,0,0);
+        var actual=RenderFrameRequest.builder(1,requested.width(),requested.height(),CameraState.exactProjection(startupProjection(width,height)))
                 .environment(EnvironmentState.neutral()).build();
-        long deadline=System.nanoTime()+STARTUP_FRAME_TIMEOUT_NANOS;
-        while(true){
-            if(asyncClosing)throw new CancellationException("Client shutdown stopped RTXPT startup warmup");
-            var attempt=renderer.trySubmit(frame);
-            if(attempt instanceof Renderer.FrameSubmitted accepted){
-                validateSubmission(accepted.submission(),frame);
-                break;
-            }
-            pause(deadline);
-        }
-        while(true){
-            if(asyncClosing)throw new CancellationException("Client shutdown stopped RTXPT startup frame acquisition");
-            var output=lighting.acquireLightingFrame();
-            if(output.isPresent()){
-                var lease=output.orElseThrow();
-                try{validateEvidence(lease.frame(),frame,requested,1);}
-                catch(RuntimeException|Error failure){rejectLease(lease,failure);throw failure;}
-                releaseProducerLease(lease);
-                return;
-            }
-            pause(deadline);
+        var origin=new float[3];
+        var view=new RtxptWorldAccess.View(width,height,1,camera.reversedClipFromRelative(origin),origin,new float[4],new long[0]);
+        try(var lease=renderer.extension(RtxptWorldAccess.class).orElseThrow().submitWorld(actual,view)
+                .orElseThrow(()->new IllegalStateException("No empty world output during native startup"))){
+            if(lease.frame().sequence()!=1)throw new IllegalStateException("Native startup returned another world frame");
         }
     }
     static ExactProjectionState startupProjection(int width, int height) {
@@ -293,369 +259,73 @@ final class NativeLightingDriver implements AutoCloseable {
                 .cameraToWorld(camera.cameraToWorld()).clipFromView(camera.projection()).build();
     }
     void apply(SceneTransaction transaction){live();pending.add(transaction);}
-    // Only the two viewport atlases may be omitted by native capacity admission.
-    private static final int OPTIONAL_PLANES=(1<<NativeLightingPlan.Signal.DIRECT_GAIN_REFINEMENT.ordinal())
-            |(1<<NativeLightingPlan.Signal.DIELECTRIC_REFINEMENT.ordinal());
-    private static void validateSubmission(Renderer.FrameSubmissionResult submission,RenderFrameRequest request){
-        if(submission.frameSequence()!=request.sequence()||submission.scheduledSceneRevision()!=request.minimumSceneRevision())
-            throw new IllegalStateException("Committed lighting frame differs from its reservation");
-    }
-    private static void validateEvidence(LightingFrameLease.Frame frame,RenderFrameRequest request,
-            NativeLightingPlan plan,long generation){
-        if(frame.sequence()!=request.sequence()||!request.clock().equals(frame.clock())
-                ||!frame.matchesContent(request.minimumSceneRevision(),generation,request.width(),request.height())
-                ||frame.width()!=plan.width()||frame.height()!=plan.height())
-            throw new IllegalStateException("Lighting packet differs from submitted raster, scene or attributes");
-        // Basis/FOV submissions have no host raster. They can transfer a lease,
-        // but cannot supply evidence to the exact-projection terrain presenter.
-        if(!request.camera().hasExactProjection())return;
-        int expected=plan.signalMask(),received=LightingFrameCopy.validateLayout(frame);
-        // ExactProjectionState defines top-left pixel centres. The GL copy preserves
-        // row order; the composite maps the raster origin once at sampling time.
-        var projection=request.camera().exactProjection();
-        int width=projection.viewportWidth(),height=projection.viewportHeight();
-        if(projection.matrixLayout()!=ExactProjectionState.MatrixLayout.ROW_MAJOR
-                ||projection.coordinateSystem()!=ExactProjectionState.CoordinateSystem.RIGHT_HANDED_NEGATIVE_Z_FORWARD
-                ||projection.depthConvention()!=ExactProjectionState.DepthConvention.ZERO_TO_ONE
-                ||projection.jitterConvention()!=ExactProjectionState.JitterConvention.NONE
-                ||frame.width()>width||frame.height()>height
-                ||(received&(1<<NativeLightingPlan.Signal.RECEIVER_IDENTITY.ordinal()))!=0&&frame.width()==width&&frame.height()==height
-                ||(received&(1<<NativeLightingPlan.Signal.DIRECT_GAIN_REFINEMENT.ordinal()))!=0
-                    &&!ShadowSampling.canRefineDirect(frame.width(),frame.height(),width,height)
-                ||(received&(1<<NativeLightingPlan.Signal.DIELECTRIC_REFINEMENT.ordinal()))!=0
-                    &&!ShadowSampling.canRefineDielectric(frame.width(),frame.height(),width,height))
-            throw new IllegalStateException("Lighting evidence incompatible with the submitted projection");
-        if((received&~expected)!=0
-                || (expected&~received&~OPTIONAL_PLANES)!=0 || frame.encoding()!=plan.encoding()
-                || frame.diffuseOutput()!=plan.diffuseOutput() || frame.maximumGi()!=plan.style().maximumGi())
-            throw new IllegalStateException("Incompatible lighting evidence at frame "+frame.sequence()
-                    +": requested "+plan.signals()+", received mask="+received+", encoding="+frame.encoding()
-                    +", diffuse="+frame.diffuseOutput());
-    }
-    CompletableFuture<Optional<VisibleSurfaceShadowTarget>> reserveVisibleSurface(long sequence,long generation,
-            int viewportWidth,int viewportHeight,int gridWidth,int gridHeight){
-        // Run on the existing owner while MC rasterizes. The render thread only
-        // polls the future after the real opaque pass; a late allocation is unused.
-        long camera=StageTiming.camera();
-        return CompletableFuture.supplyAsync(()->{
-            try(var span=StageTiming.cpu("owner.acquireSurface",camera,sequence)){
-                return asyncClosing||lighting==null||sharedSurface==null?Optional.empty():
-                    sharedSurface.acquireVisibleSurfaceShadowTarget(sequence,generation,viewportWidth,viewportHeight,gridWidth,gridHeight);
-            }
-        },owner);
-    }
-    void abandonVisibleSurface(CompletableFuture<Optional<VisibleSurfaceShadowTarget>> reservation,boolean signaled){
-        reservation.handleAsync((value,failure)->{
-            if(value!=null&&sharedSurface!=null&&!closed)try{value.ifPresent(t->sharedSurface.abandonVisibleSurfaceShadowTarget(t,signaled));}
-            catch(RuntimeException|LinkageError rejected){top.ceroxe.mcvulkanrt.MCVulkanRTClient.LOG.debug("Cannot return optional visible-surface target",rejected);}
-            return null;
-        },owner);
-    }
-    void quarantineVisibleSurface(VisibleSurfaceShadowTarget target){
-        owner.execute(()->{
-            if(sharedSurface!=null&&!closed)try{sharedSurface.quarantineVisibleSurfaceShadowTarget(target);}
-            catch(RuntimeException|LinkageError rejected){top.ceroxe.mcvulkanrt.MCVulkanRTClient.LOG.debug("Cannot quarantine optional visible-surface target",rejected);}
-        });
-    }
-    Future<Packet> prepare(RenderFrameRequest request,NativeLightingPlan requested,
+
+    boolean worldBusy(){return worldBusy;}
+
+    CompletableFuture<WorldPacket> prepareWorld(RenderFrameRequest request,NativeLightingPlan requested,
             NativeLightingPublication attributes,List<SparseLightSource> blocks,List<SparseLightSource> dynamic,
-            BlockLightIndex.SectionRange receiverRange,Duration timeout,LightingFrameTiming timing,VisibleSurfaceShadowTarget visibleSurface) {
-        return prepareWithRaster(request,requested,attributes,blocks,dynamic,receiverRange,timeout,timing,
-                visibleSurface==null?null:CompletableFuture.completedFuture(visibleSurface),null);
-    }
-    Future<Packet> prepareWithRaster(RenderFrameRequest request,NativeLightingPlan requested,
-            NativeLightingPublication attributes,List<SparseLightSource> blocks,List<SparseLightSource> dynamic,
-            BlockLightIndex.SectionRange receiverRange,Duration timeout,LightingFrameTiming timing,
-            CompletableFuture<VisibleSurfaceShadowTarget> raster,long[] owners) {
+            BlockLightIndex.SectionRange receiverRange,RtxptWorldAccess.View view){
         live();
-        if(current!=null||retiring!=null||discarding!=null||discardedPacket!=null)
-            throw new IllegalStateException("Previous lighting frame still owned by producer");
+        if(worldBusy)
+            throw new IllegalStateException("Previous renderer frame still owns submission");
         var transactions=List.copyOf(pending);
-        Thread consumer=Thread.currentThread();
-        // Both presenters commit the native submission before swapping. GL waits on this frame's ready fence.
-        var offer=SCHEDULED_OUTPUT&&startupComplete
-                ?new CompletableFuture<Packet>():null;
-        if(timing!=null)timing.enqueued=System.nanoTime();
-        long cameraId=StageTiming.camera();
-        long ownerEnqueued=StageTiming.recording()?System.nanoTime():0;
-        current=owner.submit(()->{
-            boolean applying=true;
-            boolean attached=false;
-            VisibleSurfaceShadowTarget visibleSurface=null;
-            try(var step=StageTiming.steps("owner.plan",cameraId,request.sequence())) {
-            step.enqueued(ownerEnqueued);
-            if(timing!=null)timing.workerStart=System.nanoTime();
-            if(asyncClosing)throw new CancellationException("Client shutdown started before the lighting frame");
-            if(!startupComplete)startStartupSampling();
-            long started=ComponentTiming.start();
-            if(renderer==null)openRenderer(requested);
-            else if(!requested.equals(plan)){lighting.nativeLightingPlan(requested);plan=requested;}
-            if(!startupComplete)startupStage(StartupStage.UPLOAD);
-            SceneTransaction combined=null;
-            step.next("owner.queuedTransactions");
-            step.units(transactions.size());
-            // Terrain emits at most one transaction per submitted frame. Apply earlier
-            // queued mutations first if preparation was cancelled before submission.
-            for(int i=0;i<transactions.size();i++){
-                var transaction=transactions.get(i);
-                if(i+1==transactions.size())combined=transaction;
-                else {
-                    long acceptedRevision=renderer.apply(transaction).acceptedSceneRevision();
-                    if(acceptedRevision!=transaction.revision())throw new IllegalStateException("Lighting transaction revision mismatch");
-                    revision=acceptedRevision;
-                    if(transaction.reset())sources.reset();
-                }
-            }
-            step.next("owner.sparseSourcesAndScene");
-            step.units(blocks.size()+dynamic.size());
-            var accepted=sources.apply(sparse,combined,revision,blocks,dynamic,receiverRange);
-            if(accepted!=null)revision=accepted.revision();
-            if(attributes!=null){
-                step.next("owner.publishAttributes");
-                lighting.publishLightingAttributes(attributes);
-                publishedGeneration=attributes.generation();
-            }
-            applying=false;
-            step.next("owner.finalizeRequest");
-            long expectedGeneration=publishedGeneration;
-            var actual=request.toBuilder().minimumSceneRevision(revision).build();
-             if (OpticalDiagnostics.ENABLED) OpticalDiagnostics.indirectChain("submit-begin",
-                    "sequence",actual.sequence(),"sceneRevision",actual.minimumSceneRevision(),
-                    "plan",requested,"request",actual,"attributes",attributes,
-                    "sceneTransactions",transactions.size(),"acceptedSources",accepted,
-                    "blockSourceCount",blocks.size(),"dynamicSourceCount",dynamic.size(),
-                    "receiverLightRange",receiverRange,"timeoutMs",timeout.toMillis(),
-                    "consumerScheduling",offer==null?"renderer.trySubmit":"ORDERED lighting.trySubmitLighting");
-            ComponentTiming.end("api.sceneAndAttributes",started);
-            if(raster!=null){
-                step.next("wait.rasterPublication");
-                // Wait only for the render thread to enqueue its signal, never for
-                // GPU completion. An abandoned world draw cannot pin this owner.
-                long wait=ComponentTiming.start();
-                try{visibleSurface=raster.completeOnTimeout(null,Math.min(timeout.toNanos(),TimeUnit.MILLISECONDS.toNanos(50)),
-                        TimeUnit.NANOSECONDS).join();}
-                finally{ComponentTiming.end("api.rasterAdmission",wait);}
-            }
-            step.next("owner.admissionSetup");
-            long deadline=System.nanoTime()+timeout.toNanos();
-            Renderer.FrameSubmissionResult submission;
-            long admissionStarted=ComponentTiming.start();
-            if(timing!=null)timing.submitStart=admissionStarted;
-            if(!startupComplete)startupStage(StartupStage.SUBMIT);
-            if(visibleSurface!=null)try{
-                step.next(owners==null||owners.length==0?"owner.publishSurface":"owner.publishRasterOwners");
-                step.units(owners==null?0:owners.length);
-                if(owners==null||owners.length==0)sharedSurface.publishVisibleSurfaceShadowTarget(visibleSurface);
-                else sharedSurface.publishRasterReceivers(visibleSurface,owners);
-                attached=true;
-            }catch(RuntimeException|LinkageError rejected){
-                top.ceroxe.mcvulkanrt.MCVulkanRTClient.LOG.debug("Optional visible-surface input rejected; using ordinary lighting",rejected);
-            }
-            int admissionAttempts=0;
-            while(true){
-                admissionAttempts++;
-                step.next(offer==null?"owner.trySubmit":"owner.trySubmitOrderedInclusive");
-                step.units(admissionAttempts);
-                long submitBegin=slowFrames==null?0:slowFrames.beginSubmit();
-                var attempt=offer==null?renderer.trySubmit(actual):lighting.trySubmitLighting(actual,NativeLightingControl.ConsumerScheduling.ORDERED,lease->{
-                    boolean transferred=false;
-                    try(var callback=StageTiming.steps("ordered.validateEvidence",cameraId,actual.sequence())) {
-                        validateEvidence(lease.frame(),actual,requested,expectedGeneration);
-                        var packet=new Packet(actual,lease);
-                        callback.next("wait.orderedHandoffLock");
-                        synchronized(handoff){
-                            callback.next("ordered.transferLease");
-                            if(asyncClosing)throw new CancellationException("Lighting renderer is closing");
-                            lease.transferTo(consumer);transferred=true;published=packet;
-                            if(timing!=null)timing.outputOffered=System.nanoTime();
-                            callback.next("ordered.completeOffer");
-                            offer.complete(packet);
-                        }
-                    }catch(RuntimeException|Error failure){if(!transferred)rejectLease(lease,failure);throw failure;}
-                });
-                if(timing!=null)timing.submitEnd=System.nanoTime();
-                step.next("owner.admissionResult");
-                long submitEnd=submitBegin==0?0:System.nanoTime();
-                ComponentTiming.count("delivery.admissionAttempts",1);
-                if(slowFrames!=null&&attempt instanceof Renderer.FrameSubmitted value)
-                    slowFrames.submitted(value.submission(),submitBegin,submitEnd);
-                if(attempt instanceof Renderer.FrameSubmitted value){
-                    submission=value.submission();
-                    // Poll while the frame submission is still the newest native
-                    // work. The scheduled-output path returns through the ordered
-                    // lease callback and never reaches the synchronous acquire loop.
-                     if (OpticalDiagnostics.ENABLED) OpticalDiagnostics.indirectChain("submit-accepted",
-                            "requestedSequence",actual.sequence(),"submission",submission,
-                            "frameSequence",actual.sequence(),"sceneRevision",actual.minimumSceneRevision(),
-                            "plan",requested,"admissionAttempts",admissionAttempts,
-                            "submitWaitMs",(System.nanoTime()-admissionStarted)/1_000_000.0);
-                    if(!startupComplete)startupStage(StartupStage.ACQUIRE);
-                    break;
-                }
-                if(asyncClosing)throw new CancellationException("Client shutdown stopped lighting frame admission");
-                step.next("wait.admissionRetry");
-                pause(deadline);
-            }
-            ComponentTiming.end("api.traceSubmit",admissionStarted);
-            if(offer!=null){
-                step.next("wait.orderedOutput");
-                var result=offer.join();
-                step.next("owner.validateOrderedOutput");
-                // Ordered delivery bypasses acquireLightingFrame(), so collect the
-                // monitor after the committed lease is available on the owner thread.
-                 if (OpticalDiagnostics.ENABLED)
-                     captureOpticalNativeEvents(actual.sequence(),submission.scheduledSceneRevision());
-                validateSubmission(submission,actual);
-                if(timing!=null)timing.acquired=System.nanoTime();
-                return result;
-            }
-            // Submission can compile a new PSO. Start the output wait budget
-            // only after the native frame has actually been admitted.
-            deadline=System.nanoTime()+timeout.toNanos();
-            long completionStarted=ComponentTiming.start();
-            int outputPolls=0;
-            step.next("wait.acquirePolling");
-            while(true){
-                outputPolls++;
-                var packet=lighting.acquireLightingFrame();ComponentTiming.count("delivery.completionPolls",1);
-                if(packet.isPresent()){
-                    step.units(outputPolls);
-                    step.next("owner.validateAcquiredOutput");
-                    var lease=packet.get();
-                    boolean transferred=false;
-                    try{
-                        var frame=lease.frame();
-                         if (OpticalDiagnostics.ENABLED) captureOpticalNativeEvents(frame.sequence(),frame.sceneRevision());
-                         if (OpticalDiagnostics.ENABLED) OpticalDiagnostics.indirectChain("output-acquired",
-                                "requestedSequence",actual.sequence(),"submitted",submission,
-                                "outputSequence",frame.sequence(),"outputGeneration",frame.generation(),
-                                "outputSceneRevision",frame.sceneRevision(),"outputAttributeGeneration",frame.attributeGeneration(),
-                                "outputExtent",frame.width()+"x"+frame.height(),"outputEncoding",frame.encoding(),
-                                "outputClock",frame.clock(),"outputPlanes",frame.planes(),
-                                "readyFence",Long.toUnsignedString(frame.fenceHandle()),"readyValue",frame.readyValue(),
-                                "completionValue",frame.completionValue(),"outputPolls",outputPolls,
-                                "acquireWaitMs",(System.nanoTime()-completionStarted)/1_000_000.0);
-                        validateEvidence(frame,actual,requested,expectedGeneration);
-                        validateSubmission(submission,actual);
-                        var result=new Packet(actual,lease);
-                        if(!startupComplete){
-                            startupStage(StartupStage.PRESENT);
-                            startupComplete=true;
-                            stopStartupSampling();
-                        }
-                        ComponentTiming.end("api.traceAcquire",completionStarted);
-                        boolean discard;
-                        step.next("wait.acquireHandoffLock");
-                        synchronized(handoff){
-                            step.next("owner.transferAcquiredLease");
-                            discard=asyncClosing;
-                            if(!discard){lease.transferTo(consumer);transferred=true;published=result;}
-                        }
-                        if(discard){releaseProducerLease(lease);return null;}
-                        if(timing!=null)timing.acquired=System.nanoTime();
-                        return result;
-                    }catch(RuntimeException|Error failure){
-                        if(!transferred&&producerRelease!=lease)rejectLease(lease,failure);
-                        throw failure;
-                    }
-                }
-                if(asyncClosing)throw new CancellationException("Client shutdown stopped lighting frame polling");
-                pause(deadline);
-            }
-            }catch(RuntimeException|Error failure){
-                // Host snapshots may have advanced before an immutable delta reached the API.
-                // Do not replay an accepted prefix or label the old generation as current.
-                if(applying&&!asyncClosing)mutationFailure=failure;
-                if(offer!=null)offer.completeExceptionally(failure);
-                 if (OpticalDiagnostics.ENABLED) OpticalDiagnostics.indirectChain("submit-or-acquire-failed",
-                        "sequence",request.sequence(),"sceneRevision",revision,"plan",requested,
-                        "request",request,"exception",failure.getClass().getName()+":"+failure.getMessage());
-                throw failure;
-            }finally{
-                if(raster!=null&&visibleSurface==null){raster.complete(null);visibleSurface=raster.getNow(null);}
-                if(visibleSurface!=null&&lighting!=null)try{
-                    if(attached)lighting.clearVisibleSurfaceShadow();
-                    else sharedSurface.abandonVisibleSurfaceShadowTarget(visibleSurface,true);
-                }catch(RuntimeException|LinkageError rejected){
-                    top.ceroxe.mcvulkanrt.MCVulkanRTClient.LOG.debug("Cannot retire optional visible-surface input",rejected);
-                }
-            }
-        });
-        offered=offer;
+        var delivery=new CompletableFuture<WorldPacket>();
+        worldBusy=true;
+        try{
+            owner.execute(()->{
+                boolean applying=true;
+                try{
+                    if(asyncClosing)throw new CancellationException("Renderer closed before world submission");
+                    if(renderer==null)openRenderer(requested);
+                    else if(!requested.equals(plan)){lighting.nativeLightingPlan(requested);plan=requested;}
+                    if(!startupComplete)startupStage(StartupStage.UPLOAD);
+                    applyFrameInputs(transactions,blocks,dynamic,receiverRange,attributes);
+                    applying=false;
+                    if(view!=null&&!startupComplete)startupStage(StartupStage.SUBMIT);
+                    var actual=request.toBuilder().minimumSceneRevision(revision).build();
+                    var output=view==null?Optional.<RtxptWorldFrameLease>empty():
+                            renderer.extension(RtxptWorldAccess.class).orElseThrow().submitWorld(actual,view);
+                    if(view!=null)captureOpticalNativeEvents(actual.sequence(),revision);
+                    if(output.isPresent()&&!startupComplete){startupComplete=true;startupStage(StartupStage.PRESENT);}
+                    // The main pass may already be running the same-frame vanilla
+                    // fallback. The native producer must then retire its own lease.
+                    if(!delivery.complete(new WorldPacket(actual,output)))output.ifPresent(RtxptWorldFrameLease::close);
+                }catch(RuntimeException|Error failure){
+                    if(applying&&!asyncClosing)mutationFailure=failure;
+                    delivery.completeExceptionally(failure);
+                }finally{worldBusy=false;}
+            });
+        }catch(RuntimeException|Error failure){worldBusy=false;throw failure;}
         pending.clear();
-        return current;
+        return delivery;
     }
-    Future<Packet> outputReady(Future<Packet> future){return offered==null?future:offered;}
-    Packet takeOutput(Future<Packet> future){
-        if(offered==null)return complete(future);
-        if(current!=future||displayCommit!=null)throw new IllegalStateException("Unexpected pending lighting output");
-        Packet packet;
-        try{packet=await(offered);}
-        catch(RuntimeException|Error failure){
-            try{retire();}catch(RuntimeException|Error cleanup){append(failure,cleanup);}
-            throw failure;
+
+    private SceneTransaction applyFrameInputs(List<SceneTransaction> transactions,List<SparseLightSource> blocks,
+            List<SparseLightSource> dynamic,BlockLightIndex.SectionRange receiverRange,NativeLightingPublication attributes){
+        SceneTransaction combined=null;
+        for(int i=0;i<transactions.size();i++){
+            var transaction=transactions.get(i);
+            if(i+1==transactions.size())combined=transaction;
+            else{
+                long accepted=renderer.apply(transaction).acceptedSceneRevision();
+                if(accepted!=transaction.revision())throw new IllegalStateException("Lighting transaction revision mismatch");
+                revision=accepted;
+                if(transaction.reset())sources.reset();
+            }
         }
-        synchronized(handoff){published=null;}
-        offered=null;displayCommit=current;current=null;
-        return packet;
-    }
-    boolean needsDisplayCommit(){return displayCommit!=null;}
-    void commitDisplay(long timeoutNanos){
-        var commit=displayCommit;if(commit==null)return;
-        if(!awaitWithin(commit,timeoutNanos))throw new IllegalStateException("Native lighting did not finish before display");
-        try{await(commit);}finally{displayCommit=null;}
+        var accepted=sources.apply(sparse,combined,revision,blocks,dynamic,receiverRange);
+        if(accepted!=null)revision=accepted.revision();
+        if(attributes!=null){
+            lighting.publishLightingAttributes(attributes);
+        }
+        return accepted;
     }
     static boolean awaitWithin(Future<?> future,long nanos){
         if(future.isDone())return true;
         try{future.get(nanos,TimeUnit.NANOSECONDS);return true;}
-        catch(ExecutionException ignored){return true;} // complete() reports the failure and clears ownership.
+        catch(ExecutionException ignored){return true;} // The consumer propagates it from join().
         catch(TimeoutException ignored){return false;}
         catch(InterruptedException interrupted){Thread.currentThread().interrupt();return false;}
-    }
-    Packet complete(Future<Packet> future){
-        if(future!=current)throw new IllegalStateException("Lighting producer task changed");
-        try{
-            var packet=await(future);
-            synchronized(handoff){published=null;}
-            return packet;
-        }catch(RuntimeException|Error failure){
-            // ORDERED may have transferred the lease before native submission failed.
-            synchronized(handoff){retiring=published;published=null;}
-            if(retiring!=null)try{retiring.lease().close();retiring=null;}
-                catch(RuntimeException|Error cleanup){append(failure,cleanup);}
-            throw failure;
-        }finally{current=null;offered=null;}
-    }
-    void discardCompleted(Future<Packet> future){
-        if(!future.isDone())throw new IllegalStateException("Cannot discard unfinished lighting on the presentation thread");
-        var packet=retiring=complete(future);
-        packet.lease().transferTo(ownerThread);
-        discardedPacket=packet;retiring=null;
-        discarding=owner.submit(()->{
-            packet.lease().close();
-            discardedPacket=null;
-            return packet.request();
-        });
-    }
-    RenderFrameRequest pollDiscard(){
-        return pollDiscard(0);
-    }
-    RenderFrameRequest pollDiscard(long nanos){
-        if(discarding==null||!awaitWithin(discarding,nanos))return null;
-        var request=await(discarding);
-        discarding=null;
-        return request;
-    }
-    boolean discarding(){return discarding!=null;}
-    Packet retire(){
-        if(retiring==null&&current!=null)retiring=complete(current);
-        var packet=retiring;
-        if(packet!=null){
-            // Native release may reject a stopped or failing session. Keep the exact
-            // consumer-owned lease reachable until that release actually succeeds.
-            packet.lease().close();retiring=null;
-        }
-        return packet;
     }
     private static <T> T await(Future<T> future){
         boolean interrupted=false;
@@ -668,59 +338,29 @@ final class NativeLightingDriver implements AutoCloseable {
             throw new IllegalStateException("RTXPT owner failed",e.getCause());
         }finally{if(interrupted)Thread.currentThread().interrupt();}
     }
-    private static void pause(long deadline){
-        if(Thread.currentThread().isInterrupted())throw new IllegalStateException("RTXPT producer interrupted");
-        if(System.nanoTime()>=deadline)throw new IllegalStateException("RTXPT lighting delivery timed out");
-        LockSupport.parkNanos(50_000);
-    }
     /** Call on the presentation thread after retiring its imported GPU resources. */
     CompletionStage<Void> closeAsync(){
         if(closed)return CompletableFuture.completedStage(null);
         if(asyncClose!=null&&!asyncClose.isDone())return asyncClose.minimalCompletionStage();
         closing=true;
-        synchronized(handoff){
-            if(!asyncClosing){
-                // A published or synchronously retired packet is still unimported.
-                // Only its consumer can transfer it back, and that operation is CPU-only.
-                var packet=retiring!=null?retiring:published;
-                if(packet!=null)packet.lease().transferTo(ownerThread);
-                published=packet;
-                retiring=null;
-                asyncClosing=true;
-            }
-        }
-        var frame=current;
-        var commit=displayCommit;
-        current=null;displayCommit=null;offered=null;
+        asyncClosing=true;
         pending.clear();
         var completion=new CompletableFuture<Void>();
         asyncClose=completion;
-        try{owner.execute(()->finishAsyncClose(frame,commit,completion));}
+        try{owner.execute(()->finishAsyncClose(completion));}
         catch(RuntimeException|Error failure){
-            current=frame;displayCommit=commit;completion.completeExceptionally(failure);
+            completion.completeExceptionally(failure);
         }
         return completion.minimalCompletionStage();
     }
 
-    private void finishAsyncClose(Future<Packet> frame,Future<Packet> commit,CompletableFuture<Void> completion){
+    private void finishAsyncClose(CompletableFuture<Void> completion){
+        // The same serial owner runs this after the last submission or cancellation.
         Throwable failure=null;
-        // A skipped swap can leave an ordered display commit and the next early
-        // submission in flight together. Both precede this task on the same owner.
-        if(commit!=null)try{await(commit);}catch(CancellationException ignored){}
+        if(renderer!=null)try{renderer.close();renderer=null;}
             catch(RuntimeException|Error e){failure=e;}
-        if(frame!=null)try{await(frame);}catch(CancellationException ignored){}
-            catch(RuntimeException|Error e){failure=append(failure,e);}
-        if(producerRelease!=null)try{releaseProducerLease(producerRelease);}
-            catch(RuntimeException|Error e){failure=append(failure,e);}
-        if(discardedPacket!=null)try{discardedPacket.lease().close();discardedPacket=null;}
-            catch(RuntimeException|Error e){failure=append(failure,e);}
-        if(published!=null)try{published.lease().close();published=null;}
-            catch(RuntimeException|Error e){failure=append(failure,e);}
-        boolean leasesRetired=published==null&&discardedPacket==null&&producerRelease==null;
-        if(leasesRetired&&renderer!=null)try{renderer.close();renderer=null;}
-            catch(RuntimeException|Error e){failure=append(failure,e);}
         if(slowFrames!=null)try{slowFrames.close();}catch(RuntimeException|Error e){failure=append(failure,e);}
-        if(leasesRetired&&renderer==null){
+        if(renderer==null){
             sources.reset();owner.shutdown();closed=true;
         }
         if(failure==null)completion.complete(null);else completion.completeExceptionally(failure);

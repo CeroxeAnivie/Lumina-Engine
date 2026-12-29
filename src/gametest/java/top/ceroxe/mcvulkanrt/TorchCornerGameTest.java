@@ -61,11 +61,13 @@ final class TorchCornerGameTest {
                         for(int j=0;j<4;j++)if(!c.level.getBlockState(ring[j]).is(wall(mode,j,dye,fixtureSlab != null)))return false;
                         return true;
                     },2400);
-                    long before=TerrainRenderer.tracedFrames();context.waitFor(c -> {
+                    long before=TerrainRenderer.deliveredFrames();context.waitFor(c -> {
                         var status=RenderStatus.current();
                         if(status.mode()==RenderStatus.Mode.FALLBACK||status.mode()==RenderStatus.Mode.DISABLED)throw new AssertionError(status);
-                        return status.mode()==RenderStatus.Mode.ACTIVE&&TerrainRenderer.tracedFrames()>=before+8
-                                &&top.ceroxe.mcvulkanrt.bridge.WorldBounceField.settled(c.level);
+                        // Count only fresh native color/depth deliveries after the fixture's blocks
+                        // and complete terrain are visible. Never accept an intervening vanilla frame.
+                        return status.mode()==RenderStatus.Mode.ACTIVE&&TerrainBridge.nativeWorldPresented()
+                                &&TerrainRenderer.deliveredFrames()>=before+8;
                     },12000);
                     if(Boolean.getBoolean("mcvulkanrt.captureSettledLighting")){
                         var out=java.nio.file.Path.of("lighting-evidence","mode-"+mode);

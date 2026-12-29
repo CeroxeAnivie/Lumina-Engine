@@ -6,6 +6,10 @@ import com.mojang.blaze3d.textures.GpuTexture;
 import java.nio.ByteBuffer;
 import org.joml.Vector4fc;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Final;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
+import top.ceroxe.mcvulkanrt.diagnostics.StageTiming;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -14,6 +18,34 @@ import top.ceroxe.mcvulkanrt.bridge.GpuTextureContent;
 
 @Mixin(targets="com.mojang.blaze3d.opengl.GlCommandEncoder")
 abstract class GlTextureWritesMixin {
+    @Shadow @Final private long[] fences;
+    @Shadow private long currentSubmitIndex;
+    @Unique private StageTiming.Span mcvulkanrt$clientWait;
+
+    // Match the actual vanilla slot, not a guessed one-frame offset. Leave the
+    // original wait, flags, timeout and lifetime of the sync object untouched.
+    @Inject(method="submit",at=@At(value="INVOKE",target="Lcom/mojang/blaze3d/opengl/GlCommandEncoder;awaitSubmit(JJ)Z"))
+    private void mcvulkanrt$fenceInserted(CallbackInfo ci){
+        if(!StageTiming.ENABLED)return;
+        long index=currentSubmitIndex-1;
+        try(var span=StageTiming.render("mc.fencePublished")){
+            if(span!=null){span.units(index);span.detail("sync="+fences[(int)(index&1)]);}
+        }
+    }
+    @Inject(method="awaitSubmit",at=@At(value="INVOKE",target="Lcom/mojang/blaze3d/opengl/GlStateManager;_glClientWaitSync(JIJ)I"))
+    private void mcvulkanrt$waitStart(long index,long timeout,CallbackInfoReturnable<Boolean> ci){
+        if(!StageTiming.ENABLED)return;
+        mcvulkanrt$clientWait=StageTiming.render("mc.fenceWait");
+        if(mcvulkanrt$clientWait!=null){
+            mcvulkanrt$clientWait.units(index);
+            mcvulkanrt$clientWait.detail("sync="+fences[(int)(index&1)]+" timeout="+timeout);
+        }
+    }
+    @Inject(method="awaitSubmit",at=@At(value="INVOKE",target="Lcom/mojang/blaze3d/opengl/GlStateManager;_glClientWaitSync(JIJ)I",shift=At.Shift.AFTER))
+    private void mcvulkanrt$waitEnd(long index,long timeout,CallbackInfoReturnable<Boolean> ci){
+        if(mcvulkanrt$clientWait!=null){mcvulkanrt$clientWait.close();mcvulkanrt$clientWait=null;}
+    }
+
     @Inject(method="writeToTexture",at=@At("RETURN"))
     private void mcvulkanrt$upload(GpuTexture dst,ByteBuffer src,int mip,int layer,int x,int y,int w,int h,CallbackInfo ci){
         if(mip==0)GpuTextureContent.written(dst);

@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import top.ceroxe.mcvulkanrt.bridge.*;
 
 @Mixin(CompiledSectionMesh.class)
-abstract class CompiledTerrainMixin implements CompiledTerrain, LiquidMesh.Owner, OpticalFallbackMesh.Owner,
+abstract class CompiledTerrainMixin implements CompiledTerrain, OpticalFallbackMesh.Owner,
         SectionDrawBindings.Owner, VisibleBlockAnimations.Mesh {
     @Unique private VisibleBlockAnimations.Usage mcvulkanrt$animationUsage;
     @Override public VisibleBlockAnimations.Usage mcvulkanrt$animationUsage() { return mcvulkanrt$animationUsage; }
@@ -20,8 +20,6 @@ abstract class CompiledTerrainMixin implements CompiledTerrain, LiquidMesh.Owner
     @Override public void mcvulkanrt$drawBindings(SectionDrawBindings bindings) { mcvulkanrt$drawBindings = bindings; }
     @Unique private OpticalFallbackMesh mcvulkanrt$opticalFallback = OpticalFallbackMesh.EMPTY;
     @Override public OpticalFallbackMesh mcvulkanrt$opticalFallback() { return mcvulkanrt$opticalFallback; }
-    @Unique private LiquidMesh mcvulkanrt$liquid=LiquidMesh.EMPTY;
-    @Override public LiquidMesh mcvulkanrt$liquid(){return mcvulkanrt$liquid;}
     @Unique private Map<ChunkSectionLayer, TerrainMesh> mcvulkanrt$meshes = Map.of();
     @Unique private TerrainMesh[] mcvulkanrt$meshIndex = new TerrainMesh[CompiledTerrain.LAYER_COUNT];
     @Unique private boolean mcvulkanrt$complete;
@@ -30,7 +28,6 @@ abstract class CompiledTerrainMixin implements CompiledTerrain, LiquidMesh.Owner
     @Inject(method = "<init>", at = @At("RETURN"))
     private void capture(TranslucencyPointOfView view, SectionCompiler.Results results, CallbackInfo ci) {
         mcvulkanrt$animationUsage = VisibleBlockAnimations.capture(results.renderedLayers.values());
-        mcvulkanrt$liquid=((LiquidMesh.Owner)(Object)results).mcvulkanrt$liquid();
         mcvulkanrt$opticalFallback=((OpticalFallbackMesh.Owner)(Object)results).mcvulkanrt$opticalFallback();
         var snapshot=(Object)results instanceof TerrainCompileSnapshot prepared
                 ?prepared.mcvulkanrt$takeTerrain():CompiledTerrain.capture(results);

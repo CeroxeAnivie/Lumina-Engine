@@ -251,12 +251,12 @@ final class AcceptanceBenchmark {
         boolean trace = !VISIBLE_ACCEPTANCE && Boolean.getBoolean("mcvulkanrt.traceWetReflection");
         captureRain(context, trace, "on", "shadow-overcast");
         if (!VISIBLE_ACCEPTANCE && !Boolean.getBoolean("mcvulkanrt.debugSpecularPlane")) {
-            context.runOnClient(client -> top.ceroxe.mcvulkanrt.bridge.ShadowPresenter.omitSpecularForComparison(true));
+            context.runOnClient(client -> RenderSettings.preview(java.util.Map.of(RenderSettings.DIRECTIONAL_SPECULAR,0)));
             try {
                 context.waitTicks(2);
                 captureRain(context, trace, "off", "shadow-overcast-without-specular");
             } finally {
-                context.runOnClient(client -> top.ceroxe.mcvulkanrt.bridge.ShadowPresenter.omitSpecularForComparison(false));
+                context.runOnClient(client -> RenderSettings.preview(java.util.Map.of()));
             }
         }
         if (trace) return;

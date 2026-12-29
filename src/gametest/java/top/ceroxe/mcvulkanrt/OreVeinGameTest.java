@@ -12,7 +12,7 @@ import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import top.ceroxe.mcvulkanrt.bridge.TerrainBridge;
-import top.ceroxe.mcvulkanrt.bridge.TerrainDiffuseReceiver;
+import top.ceroxe.mcvulkanrt.bridge.LiquidMedia;
 import static top.ceroxe.mcvulkanrt.CinematicAtmosphereGameTest.command;
 import static top.ceroxe.mcvulkanrt.CinematicAtmosphereGameTest.setting;
 
@@ -65,9 +65,9 @@ final class OreVeinGameTest {
         command(ctx,"setblock -703 148 253 minecraft:"+sprite);
         ctx.waitFor(c -> {
             if(RenderStatus.current().mode()==RenderStatus.Mode.FALLBACK) throw new AssertionError(RenderStatus.current());
-            return TerrainBridge.worldPresented() && TerrainDiffuseReceiver.dryDetailActive() && c.level.getBlockState(FACE).is(block)
+            return TerrainBridge.worldPresented() && !LiquidMedia.submerged() && c.level.getBlockState(FACE).is(block)
                     && c.level.getBrightness(LightLayer.SKY,FACE.north())==0 && c.level.getBrightness(LightLayer.BLOCK,FACE.north())==0
-                    && (optical==null || TerrainBridge.writesDiffuseReceiver()==optical);
+                    && (optical==null || RenderSettings.OPTICAL_DIFFUSE.enabled()==optical);
         },1200);
         // Let streamed sections finish their visibility fade before comparing individual code values.
         ctx.waitTicks(140);

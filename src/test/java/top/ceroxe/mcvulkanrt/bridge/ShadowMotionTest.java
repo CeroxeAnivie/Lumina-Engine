@@ -5,18 +5,25 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ShadowMotionTest {
-    @Test void reconstructionOnlyRunsWhenTheConsumerCanReadIt() {
-        assertFalse(ShadowPresenter.needsCoarseReconstruction(2560,1494,2560,1494));
-        assertTrue(ShadowPresenter.needsCoarseReconstruction(854,498,2560,1494));
-        assertTrue(ShadowPresenter.needsCoarseReconstruction(2560,747,2560,1494));
-        assertTrue(ShadowPresenter.needsCoarseReconstruction(1280,1494,2560,1494));
+    @Test void nativeProjectionUsesTheFullDisplayAndReversedDepth() {
+        for(int[] size:new int[][]{{2560,1494},{854,498},{2560,747},{1280,1494}}){
+            var display=new Matrix4f().setPerspective(1.2f,(float)size[0]/size[1],4096f,.05f,true);
+            var frame=CameraFrame.create(1,size[0],size[1],display,new Matrix4f(),0,0,0);
+            assertArrayEquals(display.get(new float[16]),frame.reversedClipFromRelative(new float[3]),1e-6f);
+        }
     }
 
-    @Test void inlineReceiverMustBeEnabledAndUsePixelAlignedInputs() {
-        assertTrue(ShadowPresenter.canInlineReceiver(2560,1494,2560,1494,true));
-        assertFalse(ShadowPresenter.canInlineReceiver(2560,1494,2560,1494,false));
-        assertFalse(ShadowPresenter.canInlineReceiver(854,498,2560,1494,true));
-        assertFalse(ShadowPresenter.canInlineReceiver(2560,498,2560,1494,true));
+    @Test void nativeProjectionRetainsFractionalCameraOffsetAtWorldLimit() {
+        var frame=camera(1,29_999_999.25,63,-29_999_999.5,.1f,.4f,1.2f);
+        float[] origin={(float)frame.x(),63,(float)frame.z()};
+        var clip=new Matrix4f().set(frame.reversedClipFromRelative(origin));
+        var point=new Vector4d(1,0,-5,1);
+        var world=matrix(frame.cameraToWorld()).transform(new Vector4d(point));
+        var expected=matrix(frame.projection()).transform(point);
+        var actual=clip.transform(new Vector4f((float)(world.x-origin[0]),(float)(world.y-origin[1]),(float)(world.z-origin[2]),1));
+        assertEquals(expected.x/expected.w,actual.x/actual.w,1e-6);
+        assertEquals(expected.y/expected.w,actual.y/actual.w,1e-6);
+        assertEquals(1-expected.z/expected.w,actual.z/actual.w,1e-6);
     }
 
     private static Matrix4d matrix(double[] rows) {
