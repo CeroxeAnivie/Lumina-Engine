@@ -36,11 +36,11 @@ Gradle 的 `runClient` 和 `runClientGameTest` 接收同名项目属性。例如
 
 需要分别检查液面合成和 RT 介质信号时，使用 `disableLiquidSurface` 和 `disableDielectricRadiance`。
 
-用 `-Dluminaengine.scheduledLighting=false` 可以关闭 RTXPT 结果的调度交接，比较直接交接路径。调度交接默认开启，首帧完成后，OpenGL 和帧生成路径都可以提前接收本帧光照，两者都在呈现前确认原生提交成功。Gradle 启动可传 `-PscheduledLighting=false`。客户端固定使用顶点光照响应。
+当前世界路径向 OpenGL 交付同一帧的最终颜色和深度，而不是单独的光照纹理。检查接管是否成功以 HUD 为准；原生帧未就绪时保留原版绘制。
 
 ## 调整采样和等待
 
-阴影采样默认缩放到窗口宽高的四分之一。用 `-Dluminaengine.shadowScale=<1-5>` 调整倍率，默认值为 `4`；倍率越小，采样网格越大。提交给原生渲染器的帧超时默认是 `2000` 毫秒，可用 `-Dluminaengine.timeoutMs=<毫秒>` 调整，范围为 `50` 到 `30000`。Minecraft 渲染线程的单次等待不超过 `2000` 毫秒，即使帧超时设得更大。Gradle 启动可分别传 `-PshadowScale=<1-5>` 和 `-PtimeoutMs=<毫秒>`。
+阴影采样默认将窗口宽高各除以 `3`。用 `-Dluminaengine.shadowScale=<1-4>` 调整倍率；倍率越小，采样网格越大。帧等待参数 `-Dluminaengine.timeoutMs=<毫秒>` 默认 `2000`，范围为 `50` 到 `30000`；Minecraft 渲染线程的单次等待仍不超过 `2000` 毫秒。Gradle 启动可分别传 `-PshadowScale=<1-4>` 和 `-PtimeoutMs=<毫秒>`。
 
 ## 日志和阶段计时
 

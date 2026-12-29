@@ -13,6 +13,8 @@ replay_pid*.log
 # Private experiment and validation records stay on the developer machine.
 /.local-experiments/
 /validation/
+/opticalCausticTest-diagnostic-report.md
+/opticalCausticTest-root-cause-report.md
 
 # Minecraft development runtime data; never part of the project or release.
 /data/
