@@ -159,8 +159,8 @@ def validate(args):
         require(args.water_sweep_save, 'WaterSweep requires the path to the 1122 fixture save')
         args.water_sweep_save = fixture_file(args.water_sweep_save, 'WaterSweep source must be a closed fixture save')
     if args.suite == 'HiddenCombinedStress' and not args.combined_stress_save:
-        instance = os.environ.get('MCVULKANRT_ACCEPTANCE_DIRECTORY')
-        require(instance, 'Set MCVULKANRT_ACCEPTANCE_DIRECTORY or pass --combined-stress-save <closed 新的世界 save>')
+        instance = os.environ.get('LUMINAENGINE_ACCEPTANCE_DIRECTORY')
+        require(instance, 'Set LUMINAENGINE_ACCEPTANCE_DIRECTORY or pass --combined-stress-save <closed 新的世界 save>')
         args.combined_stress_save = full_arg(instance) / 'saves' / '新的世界'
     if args.combined_stress_save:
         require(args.suite == 'HiddenCombinedStress', 'CombinedStressSave requires HiddenCombinedStress')
@@ -179,11 +179,11 @@ def prepare(args):
     host = full_path(host)
     gradle = full_arg(args.gradle_executable) if args.gradle_executable else repository / 'gradlew.bat'
     require(gradle.is_file(), 'Gradle executable is missing')
-    manual = os.environ.get('MCVULKANRT_ACCEPTANCE_DIRECTORY', '')
+    manual = os.environ.get('LUMINAENGINE_ACCEPTANCE_DIRECTORY', '')
     if manual:
         manual = full_path(manual)
     if visible and not manual:
-        raise ValueError('Set MCVULKANRT_ACCEPTANCE_DIRECTORY to the Minecraft 26.2 acceptance instance directory')
+        raise ValueError('Set LUMINAENGINE_ACCEPTANCE_DIRECTORY to the Minecraft 26.2 acceptance instance directory')
     output = full_arg(args.output_directory) if args.output_directory else repository / 'build' / 'acceptance' / (
         ('lamp-face' if args.suite == 'LampFaces' else args.suite.lower()) + '-' +
         datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S-%f')[:-3])
@@ -284,7 +284,7 @@ def prepare(args):
         copy_fixture(args.combined_stress_save, world)
         launch = read_json(plan['descriptor'])
         mod_flags = matching_options(launch['vm'], MOD_PREFIX)
-        require(len(mod_flags) == 1, 'Combined stress requires exactly one packaged MCVulkanRT artifact')
+        require(len(mod_flags) == 1, 'Combined stress requires exactly one packaged Lumina Engine artifact')
         fixture = dict(route='new-world-combined-stress', vanillaWater=False,
                        levelDatSha256=fixture_hash(world / 'level.dat'), modJarSha256=fixture_hash(full_path(mod_flags[0], run_directory)),
                        jvmHostSha256=launch['hostSha256'])
@@ -298,7 +298,7 @@ def prepare(args):
         require(saved_level.is_file(), 'WaterSweep fixture copy is missing level.dat')
         launch = read_json(plan['descriptor'])
         mod_flags = matching_options(launch['vm'], MOD_PREFIX)
-        require(len(mod_flags) == 1, 'WaterSweep requires exactly one packaged MCVulkanRT artifact')
+        require(len(mod_flags) == 1, 'WaterSweep requires exactly one packaged Lumina Engine artifact')
         mod_jar = full_path(mod_flags[0], run_directory)
         fixture = dict(route=args.water_sweep_route, vanillaWater=args.vanilla_water,
                        timingOnly=args.water_sweep_timing, motion=args.water_sweep_motion,
@@ -313,7 +313,7 @@ def prepare(args):
         write_json(output / 'water-fixture.json', fixture)
     options = run_directory / 'options.txt'
     if args.suite in ('CinematicAtmosphere', 'LampFaces', 'OreVeins'):
-        source = args.composition_save or full_path(os.environ.get('MCVULKANRT_ACCEPTANCE_DIRECTORY', '')) / 'saves' / '1122'
+        source = args.composition_save or full_path(os.environ.get('LUMINAENGINE_ACCEPTANCE_DIRECTORY', '')) / 'saves' / '1122'
         require((source / 'level.dat').is_file(), f'{args.suite} requires the 1122 acceptance save')
         save_name = 'lamp-face-1122' if args.suite == 'LampFaces' else 'atmosphere-fixture'
         copy_fixture(source, run_directory / 'saves' / save_name)

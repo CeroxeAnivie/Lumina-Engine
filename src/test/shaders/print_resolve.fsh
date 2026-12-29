@@ -1,14 +1,14 @@
 #version 330
-#moj_import <mcvulkanrt:weather_field.glsl>
-#moj_import <mcvulkanrt:print_response.glsl>
+#moj_import <luminaengine:weather_field.glsl>
+#moj_import <luminaengine:print_response.glsl>
 uniform sampler2D InSampler;
 #ifdef LOCAL_EXPOSURE
 uniform sampler2D DepthSampler;
 uniform sampler2D NativeSampler;
 // Reuse the published, world-anchored light probes. The scene colour itself
 // is never sampled outside the current pixel (including in-place draws).
-#moj_import <mcvulkanrt:bounce_field.glsl>
-#moj_import <mcvulkanrt:irradiance_field.glsl>
+#moj_import <luminaengine:bounce_field.glsl>
+#moj_import <luminaengine:irradiance_field.glsl>
 
 vec2 shelteredPrint(ivec2 pixel,vec2 observer){
     float z=texelFetch(DepthSampler,pixel,0).r;

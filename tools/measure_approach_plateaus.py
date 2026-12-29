@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from script_support import bounded, bounded_client, cli, private_game, read_json, write_json
 
-REPLACED = re.compile(r'^-D(fabric\.addMods|top\.ceroxe\.rt\.rtxpt\.runtime|mcvulkanrt\.(capturePose|corridorSeconds|approach\w+|captureTime|nativeSlowFrameDirectory|frameTraceFile|componentTimingFile))=|^-XX:StartFlightRecording', re.I)
+REPLACED = re.compile(r'^-D(fabric\.addMods|top\.ceroxe\.rt\.rtxpt\.runtime|luminaengine\.(capturePose|corridorSeconds|approach\w+|captureTime|nativeSlowFrameDirectory|frameTraceFile|componentTimingFile))=|^-XX:StartFlightRecording', re.I)
 STAGES = {'DielectricClassify', 'DielectricQuota', 'DielectricAllocation', 'DielectricTraceJobs'}
 
 
@@ -114,16 +114,16 @@ def main():
     launch['directory'] = str(game)
     launch['vm'] = [option for option in launch['vm'] if not REPLACED.search(option)] + [
         f'-Dfabric.addMods={jar}', f'-Dtop.ceroxe.rt.rtxpt.runtime={runtime}',
-        f'-Dmcvulkanrt.capturePose={args.pose}', f'-Dmcvulkanrt.captureTime={args.time_of_day}',
-        '-Dmcvulkanrt.approachPlateaus=true', f'-Dmcvulkanrt.approachBlocks={args.distance:g}',
-        f'-Dmcvulkanrt.corridorSeconds={args.seconds}', f'-Dmcvulkanrt.nativeSlowFrameDirectory={root / "native"}',
-        f'-Dmcvulkanrt.frameTraceFile={root / "frames.csv"}', f'-Dmcvulkanrt.componentTimingFile={root / "components.csv"}',
+        f'-Dluminaengine.capturePose={args.pose}', f'-Dluminaengine.captureTime={args.time_of_day}',
+        '-Dluminaengine.approachPlateaus=true', f'-Dluminaengine.approachBlocks={args.distance:g}',
+        f'-Dluminaengine.corridorSeconds={args.seconds}', f'-Dluminaengine.nativeSlowFrameDirectory={root / "native"}',
+        f'-Dluminaengine.frameTraceFile={root / "frames.csv"}', f'-Dluminaengine.componentTimingFile={root / "components.csv"}',
         f'-XX:StartFlightRecording=name=approach,settings=profile,dumponexit=true,filename={root / "approach.jfr"}',
     ]
     launch['environmentOverrides'] = dict(RTR_RTXPT_GPU_TIMING='1', RTR_RTXPT_GPU_PROFILE=str(root / 'gpu.csv'))
     if args.refinement_breakdown:
-        launch['vm'] = [option for option in launch['vm'] if not option.startswith('-Dmcvulkanrt.nativeSlowFrameMillis=')]
-        launch['vm'].append('-Dmcvulkanrt.nativeSlowFrameMillis=16')
+        launch['vm'] = [option for option in launch['vm'] if not option.startswith('-Dluminaengine.nativeSlowFrameMillis=')]
+        launch['vm'].append('-Dluminaengine.nativeSlowFrameMillis=16')
     descriptor = root / 'probe.json'
     write_json(descriptor, launch)
     cancel = threading.Event()

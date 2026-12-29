@@ -145,7 +145,7 @@ def renderer_evidence(log_path, presented_frames):
     try:
         with log_path.open(encoding="utf-8-sig", errors="replace") as lines:
             for number, line in enumerate(lines, 1):
-                _, source, message = line.partition("(MCVulkanRT) ")
+                _, source, message = line.partition("(Lumina Engine) ")
                 if not source:
                     continue
                 marker, _, fields = message.partition(":")
@@ -176,7 +176,7 @@ def renderer_evidence(log_path, presented_frames):
 
 def report(folder, detail_threshold):
     events = load_jfr(folder / "events.tsv")
-    prefix = "mcvulkanrt."
+    prefix = "luminaengine."
     manual = sorted(events[prefix + "ManualFrame"], key=lambda event: int(event[2]["cpuStart"]))
     gl = sorted((int(row["cpuStart"]), index, row)
                 for index, (_, _, row) in enumerate(events[prefix + "GlFrameTimeline"]))

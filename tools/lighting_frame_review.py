@@ -324,7 +324,7 @@ def strict_evidence(run, input_id):
             f"{where}: missing or invalid PID, attachAt, coveredUntil or vtuneExit")
     probe = m.get("probe")
     require(isinstance(probe, dict) and all(type(probe.get(k)) is int and probe[k] > 0
-            for k in ("mcvulkanrt.Stage", "mcvulkanrt.GlStage", "jdk.ExecutionSample")),
+            for k in ("luminaengine.Stage", "luminaengine.GlStage", "jdk.ExecutionSample")),
             f"{where}: missing JFR probe evidence")
     markers = {}
     for name in ("ready", "start", "end"):

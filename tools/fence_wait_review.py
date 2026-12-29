@@ -2,7 +2,7 @@
 
 Examples:
     python tools/fence_wait_review.py --timeline timeline.csv
-    jfr print --json --events mcvulkanrt.Stage capture.jfr > stages.json
+    jfr print --json --events luminaengine.Stage capture.jfr > stages.json
     python tools/fence_wait_review.py --jfr-json stages.json
     python tools/fence_wait_review.py --timeline timeline.csv --jfr capture.jfr
 """
@@ -19,7 +19,7 @@ from io import StringIO
 from pathlib import Path
 
 
-STAGE = "mcvulkanrt.Stage"
+STAGE = "luminaengine.Stage"
 TICK = "frame.runTickInclusive"
 PUBLISHED = "mc.fencePublished"
 WAIT = "mc.fenceWait"

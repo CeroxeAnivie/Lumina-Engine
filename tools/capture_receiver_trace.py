@@ -55,9 +55,9 @@ def verify_renderer_candidate(mod, expected):
 def hidden_launch(folder, env, timeout_seconds, runtime_override=None):
     launch = load(folder/'launch.json'); game = (folder/'game').resolve(); host = Path(launch['host']).resolve()
     # Receiver diagnostics measure base frames, including when replaying an old descriptor.
-    switches = {'-Dmcvulkanrt.frameGeneration', '-Dmcvulkanrt.baseFramesOnly'}
+    switches = {'-Dluminaengine.frameGeneration', '-Dluminaengine.baseFramesOnly'}
     vm = [v for v in launch['vm'] if v.split('=', 1)[0] not in switches]
-    vm.extend(['-Dmcvulkanrt.frameGeneration=false', '-Dmcvulkanrt.baseFramesOnly=true'])
+    vm.extend(['-Dluminaengine.frameGeneration=false', '-Dluminaengine.baseFramesOnly=true'])
     if runtime_override is not None:
         vm=[v for v in vm if not v.startswith('-Dtop.ceroxe.rt.rtxpt.runtime=')]
         vm.append('-Dtop.ceroxe.rt.rtxpt.runtime='+str(runtime_override))
@@ -76,7 +76,7 @@ def hidden_launch(folder, env, timeout_seconds, runtime_override=None):
         return (game/vals[0]).resolve()
     jar=one_path('-Dfabric.addMods='); cfg=one_path('-Dfabric.dli.config=')
     with zipfile.ZipFile(jar) as z:
-        if json.loads(z.read('fabric.mod.json'))['id']!='mcvulkanrt' or not cfg.stat().st_size: raise ValueError('Invalid prepared mod/config')
+        if json.loads(z.read('fabric.mod.json'))['id']!='luminaengine' or not cfg.stat().st_size: raise ValueError('Invalid prepared mod/config')
         expected = load(folder/'suite.json').get('rendererRuntimeFiles')
         if expected is not None:
             verify_renderer_candidate(z, expected)
@@ -116,11 +116,11 @@ def capture(template, folder, scale, motion=False, pose=None, renderer_jar=None,
         flags=[v for v in flags if not any(v.startswith('-P'+k+'=') for k in params)] + [f'-P{k}={v}' for k,v in params.items()]
     for val in ('--offline','prepareAcceptanceClient',f'-PacceptanceRunDirectory={game}',f'-PacceptanceLaunchDescriptor={folder / "launch.json"}'):
         if val not in flags: raise ValueError(f'Missing flag: {val}')
-    env=dict(os.environ,PYTHONUTF8='1'); env['JAVA_TOOL_OPTIONS']=(env.get('JAVA_TOOL_OPTIONS','') + (' -Dmcvulkanrt.capturePhotonOnly=true' if photon else ' -Dmcvulkanrt.debugReceiverTrace=true')).strip()
+    env=dict(os.environ,PYTHONUTF8='1'); env['JAVA_TOOL_OPTIONS']=(env.get('JAVA_TOOL_OPTIONS','') + (' -Dluminaengine.capturePhotonOnly=true' if photon else ' -Dluminaengine.debugReceiverTrace=true')).strip()
     if region:
-        env['JAVA_TOOL_OPTIONS']+=' -Dmcvulkanrt.photonRegion='+','.join(map(str,region))
+        env['JAVA_TOOL_OPTIONS']+=' -Dluminaengine.photonRegion='+','.join(map(str,region))
         write_json(folder/'raster-region.json',dict(x=region[0],y=region[1],width=region[2],height=region[3],origin='top-left',viewport=[2560,1494]))
-    if motion: env['JAVA_TOOL_OPTIONS']+=' -Dmcvulkanrt.captureReceiverStrafe=true'
+    if motion: env['JAVA_TOOL_OPTIONS']+=' -Dluminaengine.captureReceiverStrafe=true'
     plan=dict(old,directory=str(folder),runDirectory=str(game),descriptor=str(folder/'launch.json'),reports=str(folder/'benchmark'),releaseFile=str(folder/'inspection-finished'),shadowScale=scale,gradleArguments=flags)
     if renderer_jar is not None:
         renderer_jar = renderer_jar.resolve(strict=True)
@@ -133,11 +133,11 @@ def capture(template, folder, scale, motion=False, pose=None, renderer_jar=None,
     subprocess.run([str(REPO/'gradlew.bat'),*flags],cwd=REPO,env=env,check=True)
     if hold_camera:
         launch=load(folder/'launch.json')
-        launch['vm']=[v for v in launch['vm'] if not v.startswith('-Dmcvulkanrt.captureHoldCamera=')]
-        launch['vm'].append('-Dmcvulkanrt.captureHoldCamera=true')
+        launch['vm']=[v for v in launch['vm'] if not v.startswith('-Dluminaengine.captureHoldCamera=')]
+        launch['vm'].append('-Dluminaengine.captureHoldCamera=true')
         if freeze_plant_wind:
-            launch['vm']=[v for v in launch['vm'] if not v.startswith('-Dmcvulkanrt.freezePlantWind=')]
-            launch['vm'].append('-Dmcvulkanrt.freezePlantWind=true')
+            launch['vm']=[v for v in launch['vm'] if not v.startswith('-Dluminaengine.freezePlantWind=')]
+            launch['vm'].append('-Dluminaengine.freezePlantWind=true')
         write_json(folder/'launch.json',launch)
     shutil.copytree(save,game/'saves/atmosphere-fixture',ignore=shutil.ignore_patterns('session.lock'))
     shutil.copy2(src/'options.txt',game/'options.txt')

@@ -77,7 +77,7 @@ def copy_fixture(source, target, *, exclude_lock=True, exclude_entities=False):
 def private_game(source, target):
     source = Path(source)
     target.mkdir(parents=True)
-    for part in ('saves', 'mcvulkanrt/D3D12PipelineCache'):
+    for part in ('saves', 'luminaengine/D3D12PipelineCache'):
         copy_fixture(source / part, target / part)
     shutil.copy2(source / 'options.txt', target)
 

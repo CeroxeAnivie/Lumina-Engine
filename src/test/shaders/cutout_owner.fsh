@@ -1,5 +1,5 @@
 #version 450
-#moj_import <mcvulkanrt:cutout_layers.glsl>
+#moj_import <luminaengine:cutout_layers.glsl>
 layout(location=0) out vec4 visibleMaterial;
 layout(location=1) out vec4 visibleReceiver;
 void main(){

@@ -1,1 +1,0 @@
-{"required":true,"package":"top.ceroxe.mcvulkanrt.benchmark.mixin","compatibilityLevel":"JAVA_25","client":["GlInteropTimingMixin"],"injectors":{"defaultRequire":1}}

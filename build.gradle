@@ -11,13 +11,13 @@ loom {
     runs {
         client {
             vmArg '-Xmx3G'
-            if (project.hasProperty('uiHotReload')) vmArg "-Dmcvulkanrt.ui.devRoot=${project.file('src/main/resources/assets/mcvulkanrt')}"
+            if (project.hasProperty('uiHotReload')) vmArg "-Dluminaengine.ui.devRoot=${project.file('src/main/resources/assets/luminaengine')}"
             if (project.hasProperty('jfrProfile')) {
-                vmArg "-XX:StartFlightRecording=name=MCVulkanRT,settings=profile,disk=true,dumponexit=true,maxsize=64m,filename=${project.property('jfrProfile')}.jfr"
+                vmArg "-XX:StartFlightRecording=name=Lumina Engine,settings=profile,disk=true,dumponexit=true,maxsize=64m,filename=${project.property('jfrProfile')}.jfr"
             }
             programArgs '--graphicsBackend', (project.findProperty('mcBackend') ?: 'OPENGL')
             if (project.hasProperty('manualPlay')) {
-                vmArg '-Dmcvulkanrt.manualProbe=true'
+                vmArg '-Dluminaengine.manualProbe=true'
                 programArgs '--width', (project.findProperty('clientWidth') ?: '2560'),
                         '--height', (project.findProperty('clientHeight') ?: '1600'), '--offlineDeveloperMode'
                 if (project.hasProperty('quickPlayWorld')) {
@@ -25,7 +25,7 @@ loom {
                 }
             }
             if (project.hasProperty('clientSmoke')) {
-                vmArg '-Dmcvulkanrt.verifyMixins=true'
+                vmArg '-Dluminaengine.verifyMixins=true'
                 programArgs '--width', '960', '--height', '540', '--offlineDeveloperMode'
             }
         }
@@ -34,7 +34,7 @@ loom {
 
 fabricApi.configureTests {
     createSourceSet = true
-    modId = 'mcvulkanrt-tests'
+    modId = 'luminaengine-tests'
     enableGameTests = false
     enableClientGameTests = true
     clearRunDirectory = false
@@ -58,43 +58,43 @@ loom.runs.configureEach {
                    'debugWaterPhotonPath', 'capturePhotonOnly',
                   'stageTiming', 'stageGlTiming', 'nativeGpuTiming']) {
         def selected = launchToggle(flag)
-        if (selected != null) vmArg "-Dmcvulkanrt.${flag}=${selected}"
+        if (selected != null) vmArg "-Dluminaengine.${flag}=${selected}"
     }
     if (project.hasProperty('scheduledLighting')) {
         def scheduled = project.property('scheduledLighting').toString().toLowerCase(Locale.ROOT)
         if (!(scheduled in ['true', 'false'])) throw new GradleException('scheduledLighting must be true or false')
-        vmArg "-Dmcvulkanrt.scheduledLighting=${scheduled}"
+        vmArg "-Dluminaengine.scheduledLighting=${scheduled}"
     }
     if (project.hasProperty('shadowScale')) {
         def scale = project.property('shadowScale').toString().toInteger()
         if (!(scale in 1..4)) throw new GradleException('shadowScale must be between 1 and 4')
-        vmArg "-Dmcvulkanrt.shadowScale=${scale}"
+        vmArg "-Dluminaengine.shadowScale=${scale}"
     }
     if (project.hasProperty('timeoutMs')) {
         def timeout = project.property('timeoutMs').toString().toLong()
         if (!(timeout in 50L..30000L)) throw new GradleException('timeoutMs must be between 50 and 30000')
-        vmArg "-Dmcvulkanrt.timeoutMs=${timeout}"
+        vmArg "-Dluminaengine.timeoutMs=${timeout}"
     }
     if (name in ['client', 'clientGameTest']) {
         def fg = launchToggle('frameGeneration') == true
-        vmArg '-Dmcvulkanrt.frameGeneration=' + fg
-        if (!fg) vmArg '-Dmcvulkanrt.baseFramesOnly=true'
+        vmArg '-Dluminaengine.frameGeneration=' + fg
+        if (!fg) vmArg '-Dluminaengine.baseFramesOnly=true'
         for (pathName in ['frameDeliveryProbe', 'frameGenerationSdk']) {
-            if (project.hasProperty(pathName)) vmArg '-Dmcvulkanrt.' + pathName + '=' + project.file(project.property(pathName)).absolutePath
+            if (project.hasProperty(pathName)) vmArg '-Dluminaengine.' + pathName + '=' + project.file(project.property(pathName)).absolutePath
         }
         for (propertyName in ['photonRegion','dielectricProbe']) {
-            if (project.hasProperty(propertyName)) vmArg '-Dmcvulkanrt.' + propertyName + '=' + project.property(propertyName)
+            if (project.hasProperty(propertyName)) vmArg '-Dluminaengine.' + propertyName + '=' + project.property(propertyName)
         }
     }
     if (project.hasProperty('lowLatencyGc')) vmArg '-XX:+UseZGC'
     if (name == 'clientGameTest') {
-        if (launchToggle('waterBankFixture') == true) vmArg '-Dmcvulkanrt.waterBankFixture=true'
-        if (launchToggle('waterBankMotion') == true) vmArg '-Dmcvulkanrt.waterBankMotion=true'
-        if (launchToggle('waterBankWalk') == true) vmArg '-Dmcvulkanrt.waterBankWalk=true'
+        if (launchToggle('waterBankFixture') == true) vmArg '-Dluminaengine.waterBankFixture=true'
+        if (launchToggle('waterBankMotion') == true) vmArg '-Dluminaengine.waterBankMotion=true'
+        if (launchToggle('waterBankWalk') == true) vmArg '-Dluminaengine.waterBankWalk=true'
         for (probe in ['grassStill','diagnoseGrassSurface','freezePlantWind','captureHoldCamera']) {
-            if (launchToggle(probe) == true) vmArg "-Dmcvulkanrt.${probe}=true"
+            if (launchToggle(probe) == true) vmArg "-Dluminaengine.${probe}=true"
         }
-        if (project.hasProperty('captureFpsLimit')) vmArg "-Dmcvulkanrt.captureFpsLimit=${project.property('captureFpsLimit')}"
+        if (project.hasProperty('captureFpsLimit')) vmArg "-Dluminaengine.captureFpsLimit=${project.property('captureFpsLimit')}"
         vmArg '-Xmx' + (project.findProperty('acceptanceHeap') ?: '6g')
         if (project.hasProperty('acceptanceRunDirectory')) runDir project.property('acceptanceRunDirectory').toString()
         for (flag in ['combinedStress', 'combinedStressSavedWorld', 'acceptanceSuite',
@@ -102,39 +102,39 @@ loom.runs.configureEach {
                       'manualAcceptanceOnly', 'rainShadowsAcceptance', 'lightBrightnessTest',
                       'rtOnly', 'debugSpecularPlane', 'debugGlassDiagnostics', 'waterSweepTiming',
                       'debugLightingContract', 'lightingRegression', 'distantTest']) {
-            if (project.hasProperty(flag)) vmArg "-Dmcvulkanrt.${flag}=true"
+            if (project.hasProperty(flag)) vmArg "-Dluminaengine.${flag}=true"
         }
         for (propertyName in ['stressTicks','acceptanceReleaseFile','benchmarkOutput','benchmarkRenderDistance','modelGlassFixtureSlab','captureWorldStages','capturePose','captureFrames','captureRoute','captureSteadySeconds','captureEndPose','captureTime']) {
-            if (project.hasProperty(propertyName)) vmArg '-Dmcvulkanrt.' + propertyName + '=' + project.property(propertyName)
+            if (project.hasProperty(propertyName)) vmArg '-Dluminaengine.' + propertyName + '=' + project.property(propertyName)
         }
         for (propertyName in ['dielectricStageOutput','dielectricStagePhases','waterSweepRoute','waterSweepMotion','waterSweepSteadyTimingCycles',
                               'glassSweepSave','benchmarkOutput','opticalMotionCapture']) {
-            if (project.hasProperty(propertyName)) vmArg '-Dmcvulkanrt.' + propertyName + '=' + project.property(propertyName)
+            if (project.hasProperty(propertyName)) vmArg '-Dluminaengine.' + propertyName + '=' + project.property(propertyName)
         }
         if (project.hasProperty('acceptanceRuntimeCache')) {
             def sharedCache = project.file(project.property('acceptanceRuntimeCache'))
-            vmArg '-Dmcvulkanrt.acceptanceRuntimeCache=' + sharedCache.absolutePath
+            vmArg '-Dluminaengine.acceptanceRuntimeCache=' + sharedCache.absolutePath
         } else if (project.hasProperty('acceptanceSuite')) {
-            def sharedCache = project.file('.gradle/mcvulkanrt/acceptance-runtime')
-            vmArg '-Dmcvulkanrt.acceptanceRuntimeCache=' + sharedCache.absolutePath
+            def sharedCache = project.file('.gradle/luminaengine/acceptance-runtime')
+            vmArg '-Dluminaengine.acceptanceRuntimeCache=' + sharedCache.absolutePath
         }
         if (project.hasProperty('acceptanceSuite')) {
-            if (project.hasProperty('waterSweepStaticOccluders')) vmArg '-Dmcvulkanrt.waterSweepStaticOccluders=true'
-            vmArg '-Dmcvulkanrt.benchmarkWidth=' + (project.findProperty('benchmarkWidth') ?: '2560')
-            vmArg '-Dmcvulkanrt.benchmarkHeight=' + (project.findProperty('benchmarkHeight') ?: '1600')
+            if (project.hasProperty('waterSweepStaticOccluders')) vmArg '-Dluminaengine.waterSweepStaticOccluders=true'
+            vmArg '-Dluminaengine.benchmarkWidth=' + (project.findProperty('benchmarkWidth') ?: '2560')
+            vmArg '-Dluminaengine.benchmarkHeight=' + (project.findProperty('benchmarkHeight') ?: '1600')
         }
         programArgs '--width', project.hasProperty('benchmarkResizeControl') ? '960' : (project.findProperty('benchmarkWidth') ?: '960'),
                 '--height', project.hasProperty('benchmarkResizeControl') ? '540' : (project.findProperty('benchmarkHeight') ?: '540'),
                 '--offlineDeveloperMode', '--graphicsBackend', (project.findProperty('mcBackend') ?: 'OPENGL')
         if (project.hasProperty('terrainBenchmark') || project.hasProperty('performanceProbe') || project.hasProperty('visibleMotionDemo') || project.hasProperty('motionProbe')) {
-            vmArg '-Dmcvulkanrt.benchmark=true'
-            if (project.hasProperty('visibleMotionDemo')) vmArg '-Dmcvulkanrt.visibleMotionDemo=true'
-            if (project.hasProperty('performanceProbe')) vmArg '-Dmcvulkanrt.performanceProbe=true'
-            if (project.hasProperty('motionProbe')) vmArg '-Dmcvulkanrt.motionProbe=true'
-            vmArg "-Dmcvulkanrt.benchmarkWidth=${project.findProperty('benchmarkWidth') ?: '960'}"
-            vmArg "-Dmcvulkanrt.benchmarkHeight=${project.findProperty('benchmarkHeight') ?: '540'}"
-            if (project.hasProperty('benchmarkResizeControl')) vmArg '-Dmcvulkanrt.resizeControl=true'
-            if (project.hasProperty('validateResize')) vmArg '-Dmcvulkanrt.validateResize=true'
+            vmArg '-Dluminaengine.benchmark=true'
+            if (project.hasProperty('visibleMotionDemo')) vmArg '-Dluminaengine.visibleMotionDemo=true'
+            if (project.hasProperty('performanceProbe')) vmArg '-Dluminaengine.performanceProbe=true'
+            if (project.hasProperty('motionProbe')) vmArg '-Dluminaengine.motionProbe=true'
+            vmArg "-Dluminaengine.benchmarkWidth=${project.findProperty('benchmarkWidth') ?: '960'}"
+            vmArg "-Dluminaengine.benchmarkHeight=${project.findProperty('benchmarkHeight') ?: '540'}"
+            if (project.hasProperty('benchmarkResizeControl')) vmArg '-Dluminaengine.resizeControl=true'
+            if (project.hasProperty('validateResize')) vmArg '-Dluminaengine.validateResize=true'
         }
         for (flag in ['lifecycleStress', 'localLightTest', 'coloredLightTest', 'buildLightGallery',
                       'torchSupportCheck', 'stainedGlassTorchTest', 'torchCornerTest', 'lampFaceTest', 'waterfallFacesTest', 'contentBlocksTest', 'opticalCausticTest',
@@ -142,34 +142,34 @@ loom.runs.configureEach {
                       'oreVeinTest', 'chunkBuildSmoke', 'entityOcclusionSmoke', 'entityTranslucentSortingSmoke', 'terrainTranslucentSortingSmoke', 'terrainFogOcclusionSmoke',
                       'blockFaceCullingSmoke', 'renderOptionsScreenSmoke', 'visibleTextureAnimationsSmoke',
                       'emissionSourceStressTest']) {
-            if (project.hasProperty(flag)) vmArg "-Dmcvulkanrt.${flag}=true"
+            if (project.hasProperty(flag)) vmArg "-Dluminaengine.${flag}=true"
         }
-        if (project.hasProperty('dielectricProbeScene')) vmArg "-Dmcvulkanrt.dielectricProbeScene=${project.property('dielectricProbeScene')}"
+        if (project.hasProperty('dielectricProbeScene')) vmArg "-Dluminaengine.dielectricProbeScene=${project.property('dielectricProbeScene')}"
         // GraalVM 25 can crash in JVMCI compiling Fabric's RenderRegionCache mixin. Both halves of this
         // hidden comparison use HotSpot's C2 instead; this does not change the player's VM or release settings.
         if (project.hasProperty('cinematicAtmosphereTest') || project.hasProperty('oreVeinTest')) vmArgs '-XX:+UnlockExperimentalVMOptions', '-XX:-UseJVMCICompiler'
-        if (project.hasProperty('vanillaWaterSmoke')) vmArg '-Dmcvulkanrt.vanillaWaterSmoke=true'
+        if (project.hasProperty('vanillaWaterSmoke')) vmArg '-Dluminaengine.vanillaWaterSmoke=true'
         if (project.hasProperty('dielectricPerformanceScene')) {
-            vmArg '-Dmcvulkanrt.dielectricPerformance=true'
-            vmArg "-Dmcvulkanrt.dielectricPerformanceScene=${project.property('dielectricPerformanceScene')}"
+            vmArg '-Dluminaengine.dielectricPerformance=true'
+            vmArg "-Dluminaengine.dielectricPerformanceScene=${project.property('dielectricPerformanceScene')}"
             if (!project.hasProperty('acceptanceSuite')) {
-                vmArg "-Dmcvulkanrt.benchmarkWidth=${project.findProperty('benchmarkWidth') ?: '1600'}"
-                vmArg "-Dmcvulkanrt.benchmarkHeight=${project.findProperty('benchmarkHeight') ?: '900'}"
+                vmArg "-Dluminaengine.benchmarkWidth=${project.findProperty('benchmarkWidth') ?: '1600'}"
+                vmArg "-Dluminaengine.benchmarkHeight=${project.findProperty('benchmarkHeight') ?: '900'}"
             }
         }
-        if (project.hasProperty('resourceReload')) vmArg '-Dmcvulkanrt.resourceReload=true'
+        if (project.hasProperty('resourceReload')) vmArg '-Dluminaengine.resourceReload=true'
         for (propertyName in ['glassForensics','glassSweepNightOverview','localCausticStages']) {
-            if (project.hasProperty(propertyName)) vmArg "-Dmcvulkanrt.${propertyName}=true"
+            if (project.hasProperty(propertyName)) vmArg "-Dluminaengine.${propertyName}=true"
         }
         for (propertyName in ['glassSweepSave']) {
-            if (project.hasProperty(propertyName)) vmArg "-Dmcvulkanrt.${propertyName}=${project.property(propertyName)}"
+            if (project.hasProperty(propertyName)) vmArg "-Dluminaengine.${propertyName}=${project.property(propertyName)}"
         }
         if (project.hasProperty('nativeResizeControl')) {
-            vmArg '-Dmcvulkanrt.nativeResizeControl=true'
-            vmArg '-Dmcvulkanrt.disabled=true'
+            vmArg '-Dluminaengine.nativeResizeControl=true'
+            vmArg '-Dluminaengine.disabled=true'
         }
         if (project.hasProperty('jfrProfile')) {
-            vmArg "-XX:StartFlightRecording=name=MCVulkanRT,settings=profile,disk=true,dumponexit=true,maxsize=64m,filename=${project.property('jfrProfile')}.jfr"
+            vmArg "-XX:StartFlightRecording=name=Lumina Engine,settings=profile,disk=true,dumponexit=true,maxsize=64m,filename=${project.property('jfrProfile')}.jfr"
         }
     }
 }
@@ -202,19 +202,19 @@ dependencies {
     shaderBuildRuntimeOnly 'org.lwjgl:lwjgl:3.4.3:natives-windows'
     shaderBuildRuntimeOnly 'org.lwjgl:lwjgl-shaderc:3.4.3:natives-windows'
 }
-def shaderSources = layout.projectDirectory.dir('src/main/resources/assets/mcvulkanrt/shaders/core')
+def shaderSources = layout.projectDirectory.dir('src/main/resources/assets/luminaengine/shaders/core')
 // Read 26.2's actual pipeline variants and vertex formats when building fog binaries.
 def minecraftCompileClasspath = sourceSets.main.compileClasspath
 tasks.named('compileShaderBuildJava') {
     classpath += minecraftCompileClasspath
 }
 def shaderRuntimeMinecraftClasspath = minecraftCompileClasspath.filter { !it.name.startsWith('lwjgl-') }
-def compiledShaders = layout.buildDirectory.dir('generated/mcvulkanrt-shaders/main')
+def compiledShaders = layout.buildDirectory.dir('generated/luminaengine-shaders/main')
 def mcShaderInputs = configurations.compileClasspath.filter { it.name.startsWith('minecraft-merged-') && it.name.endsWith('.jar') }
 def registerShaders = { taskName, shaders, output, mode ->
     tasks.register(taskName, JavaExec) {
         classpath = sourceSets.shaderBuild.runtimeClasspath + shaderRuntimeMinecraftClasspath
-        mainClass = 'top.ceroxe.mcvulkanrt.shaders.OfflineShaders'
+        mainClass = 'top.ceroxe.luminaengine.shaders.OfflineShaders'
         javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
         jvmArgs '--enable-native-access=ALL-UNNAMED'
         // shaderc encodes the expanded GLSL source on LWJGL's temporary stack (KiB).
@@ -230,18 +230,18 @@ def registerShaders = { taskName, shaders, output, mode ->
 }
 def compileShaders = registerShaders('compileDisplayShaders', shaderSources, compiledShaders, 'main')
 // Historical GPU regression inputs must never enter the mod or its startup linker.
-def fixtureSources = layout.buildDirectory.dir('generated/mcvulkanrt-shaders/fixture-sources')
+def fixtureSources = layout.buildDirectory.dir('generated/luminaengine-shaders/fixture-sources')
 def collectFixtures = tasks.register('collectShaderFixtures', Sync) {
     from(shaderSources) { exclude 'print_resolve.fsh' }
     from('src/test/shaders')
     into(fixtureSources)
 }
 def compileFixtures = registerShaders('compileShaderFixtures', fixtureSources.get(),
-        layout.buildDirectory.dir('generated/mcvulkanrt-shaders/test'), 'fixtures')
+        layout.buildDirectory.dir('generated/luminaengine-shaders/test'), 'fixtures')
 compileFixtures.configure { dependsOn collectFixtures }
-def compiledBenchmarkShader = layout.buildDirectory.dir('generated/mcvulkanrt-shaders/gametest')
+def compiledBenchmarkShader = layout.buildDirectory.dir('generated/luminaengine-shaders/gametest')
 def compileBenchmarkShader = registerShaders('compileBenchmarkShader',
-        layout.projectDirectory.dir('src/gametest/resources/assets/mcvulkanrt/shaders/core'), compiledBenchmarkShader, 'benchmark')
+        layout.projectDirectory.dir('src/gametest/resources/assets/luminaengine/shaders/core'), compiledBenchmarkShader, 'benchmark')
 
 java {
     toolchain.languageVersion = JavaLanguageVersion.of(25)
@@ -267,7 +267,7 @@ processResources {
         expand version: modVersion, rendererVersion: rendererVersion, loaderVersion: loader_min_version,
                 fabricApiVersion: fabric_api_min_version
     }
-    exclude 'assets/mcvulkanrt/shaders/core/**'
+    exclude 'assets/luminaengine/shaders/core/**'
     from(compileShaders) { exclude 'fixtures/**' }
     from('LICENSE') { into 'META-INF' }
 }
@@ -279,18 +279,18 @@ tasks.named('sourcesJar', Jar) {
     from('LICENSE') { into 'META-INF' }
 }
 tasks.named('processGametestResources') {
-    exclude 'assets/mcvulkanrt/shaders/core/**'
+    exclude 'assets/luminaengine/shaders/core/**'
     from(compileBenchmarkShader)
 }
 tasks.named('processTestResources') {
     dependsOn compileShaders
     from(compiledShaders.map { it.dir('fixtures') })
     from(compileFixtures) { exclude 'fixtures/**' }
-    from(collectFixtures) { into 'assets/mcvulkanrt/shaders/core' }
+    from(collectFixtures) { into 'assets/luminaengine/shaders/core' }
 }
 test {
     maxHeapSize = '512m'
-    systemProperty 'mcvulkanrt.frameGeneration', 'false'
+    systemProperty 'luminaengine.frameGeneration', 'false'
     useJUnitPlatform { excludeTags 'native' }
 }
 tasks.register('unifiedLightingGpuTest', Test) {
@@ -301,13 +301,13 @@ tasks.register('unifiedLightingGpuTest', Test) {
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform { includeTags 'native' }
     filter {
-        includeTestsMatching 'top.ceroxe.mcvulkanrt.bridge.CutoutFootprintGpuTest'
+        includeTestsMatching 'top.ceroxe.luminaengine.bridge.CutoutFootprintGpuTest'
         // The GL/D3D12 session test in this class requires the dedicated native host.
-        includeTestsMatching 'top.ceroxe.mcvulkanrt.bridge.VisibleSurfaceHintsGpuTest.actualComputeBinaryMapsReverseDepthAndRejectsUnsupportedSites'
-        includeTestsMatching 'top.ceroxe.mcvulkanrt.bridge.VisibleSurfaceHintsGpuTest.exactPrimitiveProofNeverCrossesATriangleOrADepthBreak'
-        includeTestsMatching 'top.ceroxe.mcvulkanrt.renderer.ShadowHeightMotionGpuTest'
+        includeTestsMatching 'top.ceroxe.luminaengine.bridge.VisibleSurfaceHintsGpuTest.actualComputeBinaryMapsReverseDepthAndRejectsUnsupportedSites'
+        includeTestsMatching 'top.ceroxe.luminaengine.bridge.VisibleSurfaceHintsGpuTest.exactPrimitiveProofNeverCrossesATriangleOrADepthBreak'
+        includeTestsMatching 'top.ceroxe.luminaengine.renderer.ShadowHeightMotionGpuTest'
     }
-    systemProperty 'mcvulkanrt.frameGeneration', 'false'
+    systemProperty 'luminaengine.frameGeneration', 'false'
     jvmArgs '--enable-native-access=ALL-UNNAMED'
     maxParallelForks = 1
 }

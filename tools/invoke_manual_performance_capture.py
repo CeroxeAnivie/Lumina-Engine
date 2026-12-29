@@ -13,7 +13,7 @@ from capture_support import (TOOLS, bounded_int, executable, python_command, rea
 
 MOD_OPTION = '-Dfabric.addMods='
 RUNTIME_OPTION = '-Dtop.ceroxe.rt.rtxpt.runtime='
-FG_OPTION = re.compile(r'^-Dmcvulkanrt\.frameGeneration(?:=(.*))?$')
+FG_OPTION = re.compile(r'^-Dluminaengine\.frameGeneration(?:=(.*))?$')
 TAKEOVER = re.compile(r'^\[(\d\d:\d\d:\d\d)\].*\bRESIDENT_RTXPT_SCENE:', re.IGNORECASE)
 GENERATED = re.compile(r'SDK_presents=(?:[2-9]|[1-9]\d+) generated_total=[1-9]\d* status=0x0\b', re.IGNORECASE)
 RT_FAILURE = re.compile(r'RTXPT_STARTUP_FAILED:|RT_WORLD_PRESENTATION_STOPPED:', re.IGNORECASE)
@@ -32,9 +32,9 @@ def prepare_runtime(launch, game, capture, java):
 
     candidates = [option[len(MOD_OPTION):] for option in launch['vm'] if option.startswith(MOD_OPTION)]
     if len(candidates) != 1:
-        raise RuntimeError('Expected one packaged MCVulkanRT candidate for the manual capture.')
+        raise RuntimeError('Expected one packaged Lumina Engine candidate for the manual capture.')
     candidate = (game / candidates[0]).resolve()
-    cache = (game / 'mcvulkanrt').resolve()
+    cache = (game / 'luminaengine').resolve()
     if any(exe.resolve().is_relative_to(cache) for _, exe in process_paths(name='rtrenderer_jvm_host.exe')):
         raise RuntimeError('Close the running game before preparing its packaged runtime.')
     result = subprocess.run([java, TOOLS / 'PrepareManualRuntime.java', candidate, cache],
@@ -117,7 +117,7 @@ def stop_recording(runner, collector, pid, host, vtune, capture, client_log):
     snapshot = capture / 'manual-before-close.jfr'
     # jcmd joins the arguments into one diagnostic command, so the filename
     # needs quotes inside that command as well as subprocess' argv quoting.
-    dump = spawn([executable('jcmd.exe'), str(pid), 'JFR.dump', 'name=MCVulkanRT-Manual', f'filename="{snapshot}"'],
+    dump = spawn([executable('jcmd.exe'), str(pid), 'JFR.dump', 'name=LuminaEngine-Manual', f'filename="{snapshot}"'],
                  stdout=capture / 'jfr-dump.log', stderr=capture / 'jfr-dump.err')
     if not wait_for(dump, 10):
         stop_process(dump)
@@ -242,9 +242,9 @@ def main():
     launch = read_json(descriptor)
     game = Path(launch['directory'])
     capture = session / 'capture'
-    request = game / 'mcvulkanrt/manual-profile.request'
-    started = game / 'mcvulkanrt/manual-profile.started'
-    if '-dmcvulkanrt.visibleacceptance=true' not in (arg.casefold() for arg in launch['vm']):
+    request = game / 'luminaengine/manual-profile.request'
+    started = game / 'luminaengine/manual-profile.started'
+    if '-dluminaengine.visibleacceptance=true' not in (arg.casefold() for arg in launch['vm']):
         raise RuntimeError('Use a visible prepared client.')
     if capture.exists():
         raise RuntimeError(f'Capture already exists: {capture}')

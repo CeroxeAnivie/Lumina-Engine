@@ -40,7 +40,7 @@ class TrialTest(unittest.TestCase):
         path = self.root / 'locked.jar'
         with zipfile.ZipFile(path, 'w') as z:
             for mask in (1, 2, 4, 7, 8, 9, 10, 12, 15):
-                prefix = 'assets/mcvulkanrt/shaders/precompiled/gl/'
+                prefix = 'assets/luminaengine/shaders/precompiled/gl/'
                 names = ['optical_receiver.continuous_sheet-flag.receiver_identity-flag']
                 for a in range(2):
                     for b in range(2):
@@ -109,7 +109,7 @@ class TrialTest(unittest.TestCase):
                     for key, value in [('visibleSurfaceShadow', name in ('owners', 'stack')), ('visibleSurfaceAligned', name in ('owners', 'stack')),
                                        ('resolveWork', mode == 'work'), ('nativeReadyClock', mode == 'clock'),
                                        ('resolveTrial', 'combined' if name == 'stack' else name if name in trial.GL else 'off')]:
-                        self.assertIn(f'-Dmcvulkanrt.{key}={str(value).lower()}', args)
+                        self.assertIn(f'-Dluminaengine.{key}={str(value).lower()}', args)
         self.assertFalse(self.game.exists())
 
     def test_rejects_invalid_selection_and_incomplete_gl_family(self):
@@ -168,7 +168,7 @@ class TrialTest(unittest.TestCase):
         spec = self.choose()
         with patch.dict(os.environ, {}, clear=True):
             for args, env in ((self.args[2:], {}), (self.args + [self.args[1]], {}),
-                              (self.args + ['-Dmcvulkanrt.resolveWork=true'], {}),
+                              (self.args + ['-Dluminaengine.resolveWork=true'], {}),
                               (self.args, {'rtr_rtxpt_flux_miss': '1'}),
                               (self.args, {'RTR_RTXPT_LIGHTING_BUDGET_TRACE': 'polluted.csv'})):
                 with self.assertRaises(ValueError):

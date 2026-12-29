@@ -1,4 +1,4 @@
-package top.ceroxe.mcvulkanrt.manualprofile;
+package top.ceroxe.luminaengine.manualprofile;
 
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;

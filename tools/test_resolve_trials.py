@@ -17,7 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 
-CORE = Path(__file__).resolve().parents[1] / "src/main/resources/assets/mcvulkanrt/shaders/core"
+CORE = Path(__file__).resolve().parents[1] / "src/main/resources/assets/luminaengine/shaders/core"
 
 
 def source(name):

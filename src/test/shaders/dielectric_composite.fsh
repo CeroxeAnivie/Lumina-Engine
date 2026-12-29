@@ -3,8 +3,8 @@
 uniform sampler2D DielectricSampler;
 uniform sampler2D DielectricRefinementSampler;
 #ifdef GLASS_AIR
-#moj_import <mcvulkanrt:bounce_field.glsl>
-#moj_import <mcvulkanrt:irradiance_field.glsl>
+#moj_import <luminaengine:bounce_field.glsl>
+#moj_import <luminaengine:irradiance_field.glsl>
 #endif
 layout(std140) uniform DielectricFrame {
     mat4 TerrainView; mat4 ViewFromClip; mat4 ViewRotation; vec4 Viewport;
@@ -25,8 +25,8 @@ float traceMethod=0.;
 
 #ifdef TRANSMITTED_FILL
 #moj_import <minecraft:projection.glsl>
-#moj_import <mcvulkanrt:bounce_field.glsl>
-#moj_import <mcvulkanrt:irradiance_field.glsl>
+#moj_import <luminaengine:bounce_field.glsl>
+#moj_import <luminaengine:irradiance_field.glsl>
 layout(std140) uniform FilterMaterial { vec4 UnitTransmission; };
 uniform sampler2D InSampler;
 uniform sampler2D ReceiverMaterialSampler;
@@ -34,8 +34,8 @@ uniform sampler2D DepthSampler;
 uniform sampler2D BedFaceSampler;
 uniform sampler2D BedAtlasSampler;
 uniform sampler2D ReceiverMotionSampler;
-#moj_import <mcvulkanrt:receiver_geometry.glsl>
-#moj_import <mcvulkanrt:receiver_fill.glsl>
+#moj_import <luminaengine:receiver_geometry.glsl>
+#moj_import <luminaengine:receiver_fill.glsl>
 in vec3 surfaceNormal;
 float receiverGap(vec3 point, out vec2 uv) {
     // CameraFrame already moved the eye by the projection's view-bob offset.

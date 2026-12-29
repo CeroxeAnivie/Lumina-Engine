@@ -1,10 +1,10 @@
-package top.ceroxe.mcvulkanrt.manualprofile;
+package top.ceroxe.luminaengine.manualprofile;
 
 import jdk.jfr.Event;
 import jdk.jfr.Name;
 import jdk.jfr.StackTrace;
 
-@Name("mcvulkanrt.ManualFrame")
+@Name("luminaengine.ManualFrame")
 @StackTrace(false)
 public final class ManualFrameEvent extends Event {
     public long ordinal, cpuStart, cpuEnd;

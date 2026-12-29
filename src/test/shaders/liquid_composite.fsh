@@ -1,5 +1,5 @@
 #version 330
-#moj_import <mcvulkanrt:display_color.glsl>
+#moj_import <luminaengine:display_color.glsl>
 uniform sampler2D NativeSampler;
 uniform sampler2D OpticalDepthSampler;
 layout(std140) uniform LiquidFrame {

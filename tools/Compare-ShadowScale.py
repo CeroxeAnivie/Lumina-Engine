@@ -25,7 +25,7 @@ def measure(root):
             and not bench['frameGeneration'] and not suite['windowVisible']):
         raise ValueError(f'{root}: not a complete comparable hidden run')
     start, end = (datetime.fromisoformat(bench[k]) for k in ('sampleStartedUtc', 'sampleEndedUtc'))
-    raw = subprocess.check_output(['jfr', 'print', '--json', '--events', 'mcvulkanrt.LightingFrameTiming',
+    raw = subprocess.check_output(['jfr', 'print', '--json', '--events', 'luminaengine.LightingFrameTiming',
                                    str(prof / 'steady.jfr')])
     sequences = {int(v['sequence']) for event in json.loads(raw)['recording']['events']
                  if (v := event['values'])['presented'] and start <= datetime.fromisoformat(v['startTime']) < end}

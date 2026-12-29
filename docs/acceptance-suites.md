@@ -19,19 +19,19 @@ Python 自动在 `build/acceptance` 下创建带时间戳的目录。把第一�
 
 ## 选择套件
 
-- HiddenCombinedStress：正式隐藏压测。先退出「新的世界」，准备脚本从 `MCVULKANRT_ACCEPTANCE_DIRECTORY/saves/新的世界` 复制存档；也可传 `--combined-stress-save <该存档目录>`。从 `(329.231, 94.36814, 186.926)`、偏航 `125.4°`、俯角 `9.1°` 开场，在 2560×1494、视距 12、模拟 5、RT 除数 3 下持续飞行 600 tick，每 tick 水平前进 2 格。保留分段转向、快速甩镜头和高度避障，报告仍记录累计位移、净位移、穿越区块和实际速度。旧 1122 结果只供离线读取，不能作为新路线的同场景基线。
+- HiddenCombinedStress：正式隐藏压测。先退出「新的世界」，准备脚本从 `LUMINAENGINE_ACCEPTANCE_DIRECTORY/saves/新的世界` 复制存档；也可传 `--combined-stress-save <该存档目录>`。从 `(329.231, 94.36814, 186.926)`、偏航 `125.4°`、俯角 `9.1°` 开场，在 2560×1494、视距 12、模拟 5、RT 除数 3 下持续飞行 600 tick，每 tick 水平前进 2 格。保留分段转向、快速甩镜头和高度避障，报告仍记录累计位移、净位移、穿越区块和实际速度。旧 1122 结果只供离线读取，不能作为新路线的同场景基线。
 - WindowedCombinedStress：在前台用生成地图运行混合路线并验收帧生成。保持前台直到采样结束。
 - HiddenFastFlight：隐藏窗口；NORMAL 种子 20261025，原生创造飞行，视距 12、模拟 5、时间 9000、晴天冻结。默认 2560×1600，RT 除数默认为 3；可传 `--shadow-scale` 调整采样倍率。
 - HiddenRainShadows：在隐藏窗口生成雨天、晴天和夜间截图。需要单看反射信号时，准备阶段加 `--debug-specular-plane`。
 - WindowedManual：人工验收用，默认 1600×900。采样后停止自动移动并交还键鼠。H 显隐 HUD。创建本轮 `inspection-finished` 文件可结束验收。
 - LightingCorrectness：在隐藏窗口逐个检查静态光源是否重复增亮，以及手持和掉落物能否正常照亮地面。通过时日志输出 `LIGHT_BRIGHTNESS_ACCEPTANCE_OK`。
 - ChunkBuild：在隐藏窗口检查 RT 开关前后的区块网格更新。玩家离开后确认旧灯已移除，在服务端改一块金块；返回时客户端必须看到金块、跨界火把光恢复到 13，且相邻两区块全部 512 列的天光源高度与原版相同。通过时日志输出 `CHUNK_BUILD_SMOKE_PASS` 和 `LOCAL_CHUNK_ROUND_TRIP_PASS`。
-- LampFaces：从 `MCVULKANRT_ACCEPTANCE_DIRECTORY/saves/1122` 复制独立存档，默认以 1280×960 隐藏运行。在 F3 机位 `-1042.915 -1.8 164.346 33.3 53.5` 检查海晶灯和南瓜灯顶面，再从下方检查底面。每个机位拍 6 帧静止和 8 帧横移，并拍摄关闭局部光源和 RT 等对照图。需要 Python、NumPy 和 Pillow；通过时输出 `LAMP_FACES_PASS`，照片在本轮 `game/screenshots/`，逐面数值在 `lamp-face-metrics.json`。
+- LampFaces：从 `LUMINAENGINE_ACCEPTANCE_DIRECTORY/saves/1122` 复制独立存档，默认以 1280×960 隐藏运行。在 F3 机位 `-1042.915 -1.8 164.346 33.3 53.5` 检查海晶灯和南瓜灯顶面，再从下方检查底面。每个机位拍 6 帧静止和 8 帧横移，并拍摄关闭局部光源和 RT 等对照图。需要 Python、NumPy 和 Pillow；通过时输出 `LAMP_FACES_PASS`，照片在本轮 `game/screenshots/`，逐面数值在 `lamp-face-metrics.json`。
 - OpticalCaustics、LocalCaustics：隐藏窗口介质焦散检查，分别覆盖透光介质和局部光源。
 - VanillaWaterSmoke：隐藏窗口验证原版水面和近处烟雾的遮挡关系，分别覆盖普通和改进透明度两种设置。
 - WaterSweep：复制指定的 1122 存档后隐藏运行，原存档不参与游戏启动。`--water-sweep-route` 可选 `ocean`、`ocean-up`、`ocean-floor`、`ocean-top`（真实海景），或 `pool-top`、`pool-top-open`、`pool-flow`、`pool-up`、`pool-up-night`、`pool-floor`、`pool-reload`、`pool-waterlogged`、`pool-side`（在副本内创建固定标记池；`pool-top-open` 在池顶标记板中心开天窗，用于区分遮光与有天光的池底照明；`pool-flow` 打开池壁让水流出，再冻结流体形状做重复采样；`pool-reload` 将相机传送离开以卸载池区块，再返回重载后采样；`pool-waterlogged` 在池内加入水浸木台阶，并沿 Z 轴穿过 z=240 的 section 边界采样；`pool-side` 从池内水平看向池外标记，并横穿水体所在的 section 边界，逐帧验证射线没有被内部封口挡住）。
 
-用用户级环境变量 `MCVULKANRT_ACCEPTANCE_DIRECTORY` 指定 Minecraft 26.2 验收实例。启动可见套件时加 `--show-window`，人工验收可再加 `--timeout-seconds 0`。可见套件默认请求帧生成，使用模组 JAR 内的 RTXPT 原生包。可用准备参数 `--frame-delivery-probe` 和 `--frame-generation-sdk` 分别覆盖路径，也可传 `--disable-frame-generation` 做对照。运行库初始化失败或平台不支持时回退到原版呈现。
+用用户级环境变量 `LUMINAENGINE_ACCEPTANCE_DIRECTORY` 指定 Minecraft 26.2 验收实例。启动可见套件时加 `--show-window`，人工验收可再加 `--timeout-seconds 0`。可见套件默认请求帧生成，使用模组 JAR 内的 RTXPT 原生包。可用准备参数 `--frame-delivery-probe` 和 `--frame-generation-sdk` 分别覆盖路径，也可传 `--disable-frame-generation` 做对照。运行库初始化失败或平台不支持时回退到原版呈现。
 
 ## 演示存档：启动、透明物体和阴影的七项对照
 
@@ -59,7 +59,7 @@ Python 自动在 `build/acceptance` 下创建带时间戳的目录。把第一�
 
 ## 统一光照：同一表面往返回归
 
-候选按两项独立开关接入，不改变现有用户配置。给准备命令加 `--raster-receivers`，粗网格可用当帧不透明三角形直接求值；加 `--regional-direct`，允许原生端在连续成功交付且依赖明确时只更新受影响区域。两者可组合，也可分别对照。普通客户端分别使用 JVM 参数 `-Dmcvulkanrt.visibleSurfaceShadow=true` 和环境变量 `RTR_RTXPT_REGIONAL_DIRECT=1`。1× 不分配归属附件；缺少见证、原生槽未就绪、材质或投影不符时保留完整主查询。增量路径不复用旧的共享输出包，仍单独刷新仅当前帧有效的直接光照。
+候选按两项独立开关接入，不改变现有用户配置。给准备命令加 `--raster-receivers`，粗网格可用当帧不透明三角形直接求值；加 `--regional-direct`，允许原生端在连续成功交付且依赖明确时只更新受影响区域。两者可组合，也可分别对照。普通客户端分别使用 JVM 参数 `-Dluminaengine.visibleSurfaceShadow=true` 和环境变量 `RTR_RTXPT_REGIONAL_DIRECT=1`。1× 不分配归属附件；缺少见证、原生槽未就绪、材质或投影不符时保留完整主查询。增量路径不复用旧的共享输出包，仍单独刷新仅当前帧有效的直接光照。
 
 单独诊断时可加 `--lighting-budget-trace`，在本轮目录写入 `lighting-budget.csv`。`raster_primary_skipped` 是通过原生三角形检查后实际省掉的主查询，`primary_queried` 是回退查询，`rejected_owner` 是其中有归属记录但被拒绝的部分。没有绑定表面的帧不填这三列。统计不包含反射、折射或遮挡射线；配额不是毫秒，正式计时不传此开关。
 
@@ -85,7 +85,7 @@ python tools/Verify-WaterSidePhoton.py --log build/acceptance/<本轮目录>/cli
 
 完整的 `pool-side` 路线应输出 `WATER_SIDE_PHOTON_PASS frames=88`。
 
-流动水的自由表面可能是斜面，不能拿流体方块的体素边界代替真实首界面。需要检查逐光子命中时，给启动描述追加 `-Dmcvulkanrt.waterBoundaryDumpDir=<目录>` 和 `-Dmcvulkanrt.waterBoundaryDumpSections=<section列表>`。section 列表使用世界坐标并以分号分隔，例如 `-640/64/240;-624/64/240`，只导出指定 section，避免写出视距内所有水网格。将导出的 OBJ 传给：
+流动水的自由表面可能是斜面，不能拿流体方块的体素边界代替真实首界面。需要检查逐光子命中时，给启动描述追加 `-Dluminaengine.waterBoundaryDumpDir=<目录>` 和 `-Dluminaengine.waterBoundaryDumpSections=<section列表>`。section 列表使用世界坐标并以分号分隔，例如 `-640/64/240;-624/64/240`，只导出指定 section，避免写出视距内所有水网格。将导出的 OBJ 传给：
 
 ```console
 python tools/Verify-WaterPhotonMesh.py --log build/acceptance/<本轮目录>/client.log --camera build/acceptance/<本轮目录>/benchmark/pool-flow-960x720-camera.csv --route pool-flow --mesh <目录>/water_-640_64_240.obj
@@ -111,7 +111,7 @@ CPU 阶段耗时与工作量的采集方式见[日志和阶段计时](developer-
 
 正常启动和 `WaterSweep` 默认启用效果水。加 `--vanilla-water` 可用同一份 JAR 跑原版水对照。验收会检查客户端实际使用的水模式，以及 RT 场景中发布的水体网格。加 `--water-sweep-timing` 可关闭垂直同步、取消帧率限制并跳过像素读回，输出 87 个相邻世界帧的时间间隔。加 `--water-sweep-skip-optical-diffuse` 可关闭折射光照沉积，保留水体几何和相机折射。
 
-`--water-sweep-skip-optical-diffuse` 通过统一的 `-Dmcvulkanrt.disableOpticalDiffuse=true` 关闭折射光照沉积。
+`--water-sweep-skip-optical-diffuse` 通过统一的 `-Dluminaengine.disableOpticalDiffuse=true` 关闭折射光照沉积。
 
 场景 fixture 以 `vanillaWater` 布尔值记录水模式。
 
@@ -139,7 +139,7 @@ python tools/start_acceptance_suite.py --descriptor "<准备命令输出的 laun
 
 探针参数依次为世界坐标 `x,y,z`、原生起始帧号和原生捕获帧数（1–64）。测试跟踪同一世界点的覆盖和最终颜色。用 `client.log` 中两侧的 `sequence` 串起原生路径、共享纹理读入、合成和最终画面。`stage=no-signal` 表示该帧缺少介质信号。调试读回会改变帧时间。
 
-在诊断启动参数里加 `-Dmcvulkanrt.dielectricStageOutput=<输出目录>` 会保存指定姿态的分层画面和原始介质信号。用 `-Dmcvulkanrt.dielectricStagePhases=sweep-7,sweep-14` 选择一个或多个姿态，省略则捕获 `sweep-14`。准备脚本对应参数为 `--dielectric-stage-phases`。`dielectric-coarse-signal.f32` 前三个小端整数为宽、高、通道数，后续四通道是线性 RGB 和带符号的首界面距离，第一行在画面顶端。
+在诊断启动参数里加 `-Dluminaengine.dielectricStageOutput=<输出目录>` 会保存指定姿态的分层画面和原始介质信号。用 `-Dluminaengine.dielectricStagePhases=sweep-7,sweep-14` 选择一个或多个姿态，省略则捕获 `sweep-14`。准备脚本对应参数为 `--dielectric-stage-phases`。`dielectric-coarse-signal.f32` 前三个小端整数为宽、高、通道数，后续四通道是线性 RGB 和带符号的首界面距离，第一行在画面顶端。
 
 测试检查 RT 接管后的连续帧。生产日志的 `RT_WORLD_FRAME_UNLIT` 和 `RT_WORLD_FRAME_RESUMED` 分别记录缺帧和恢复。`opaqueReached=false` 表示当帧没有进入 RT 的不透明地形合成入口。
 
@@ -147,4 +147,4 @@ python tools/start_acceptance_suite.py --descriptor "<准备命令输出的 laun
 
 先运行 `python tools/prepare_native_tests.py`，构建结束后再运行 `python tools/start_acceptance_suite.py --descriptor <本轮 launch.json>`。准备阶段只导出描述文件，运行阶段由 `rtrenderer_jvm_host.exe` 启动 JUnit，不能用普通 Gradle Test worker 初始化 RTXPT。所有窗口隐藏，构建与 GPU 串行，沿用上面的内存预算和 GPU 采样。
 
-可用 `--test-classes top.ceroxe.mcvulkanrt.renderer.NativeSmokeTest` 先跑共享导入冒烟；多个类用逗号分隔。不指定时执行全部 native 标签测试。摘要和 XML 在本轮 `reports`，无测试、跳过、失败、异常均返回失败状态。
+可用 `--test-classes top.ceroxe.luminaengine.renderer.NativeSmokeTest` 先跑共享导入冒烟；多个类用逗号分隔。不指定时执行全部 native 标签测试。摘要和 XML 在本轮 `reports`，无测试、跳过、失败、异常均返回失败状态。

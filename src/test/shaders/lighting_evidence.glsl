@@ -1,5 +1,5 @@
-#ifndef MCVULKANRT_LIGHTING_EVIDENCE_GLSL
-#define MCVULKANRT_LIGHTING_EVIDENCE_GLSL
+#ifndef LUMINAENGINE_LIGHTING_EVIDENCE_GLSL
+#define LUMINAENGINE_LIGHTING_EVIDENCE_GLSL
 
 // DIRECT_GAIN reconstruction alpha only: never treat as receiver opacity or support.
 const uint EVIDENCE_UNRESOLVED=0u;

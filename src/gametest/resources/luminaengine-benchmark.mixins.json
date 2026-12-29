@@ -1,0 +1,40 @@
+{
+  "required": true,
+  "package": "top.ceroxe.luminaengine.benchmark.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "BenchmarkFrameMixin",
+    "BenchmarkFenceTimingMixin",
+    "BenchmarkSwapTimingMixin",
+    "BrightnessBlockLightMixin",
+    "BrightnessLightmapMixin",
+    "CombinedStressFrameMixin",
+    "GlInteropTimingMixin",
+    "ReflectionCompositeMixin",
+    "LiquidSmokeCaptureMixin$AfterTerrain",
+    "LiquidSmokeCaptureMixin$FinishWorld",
+    "WaterfallCoverageMixin$World",
+    "WaterfallCoverageMixin$Display",
+    "EntityTranslucentIndexCaptureMixin",
+    "TerrainTranslucentIndexProbeMixin",
+    "TerrainCrossingFacesFixtureMixin",
+    "ChunkUpdateDeadlineProbeMixin",
+    "TerrainDrawCullingProbeMixin",
+    "ParticleMaterialProbeMixin",
+    "WaterSweepCameraMixin",
+    "WaterSweepClockMixin",
+    "SurfaceComparisonClockMixin",
+    "WaterSweepAtlasMixin",
+    "GameTestStartupMixin",
+    "ThreadingAccessor",
+    "AnisotropyOptionMixin",
+    "ManualServerClockAccessor",
+    "HiddenTestWindowMixin",
+    "ManualInputMixin",
+    "ManualWindowFocusMixin",
+    "ManualInspectionShutdownMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

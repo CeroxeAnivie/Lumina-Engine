@@ -4,7 +4,7 @@ from pathlib import Path
 
 from script_support import bounded_client, cli, private_game, read_json, write_json
 
-ROUTE = '-Dmcvulkanrt.captureRoute='
+ROUTE = '-Dluminaengine.captureRoute='
 REQUIRED = ('camera.json', '13-world-final.png', '13-world-final-depth.f32', '01a-direct-gain.f32')
 
 
@@ -17,7 +17,7 @@ def main():
     args = parser.parse_args()
     launch = read_json(args.descriptor)
     routes = [option for option in launch['vm'] if option.startswith(ROUTE)]
-    if len(routes) != 1 or '-Dmcvulkanrt.receiverFixture=true' not in launch['vm']:
+    if len(routes) != 1 or '-Dluminaengine.receiverFixture=true' not in launch['vm']:
         raise ValueError('Expected one prepared receiver fixture route')
     root = args.output.resolve()
     if root.exists():

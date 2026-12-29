@@ -1,5 +1,5 @@
 #version 330
-#moj_import <mcvulkanrt:weather_field.glsl>
+#moj_import <luminaengine:weather_field.glsl>
 uniform sampler2D NativeSampler;
 in vec2 texCoord;
 out vec4 fragColor;

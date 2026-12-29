@@ -12,8 +12,8 @@ from script_support import REPO, bounded, cli, copy_fixture, read_json, run_tool
 
 VIEWS = dict(zip(('crystal-ravine', 'crystal-ravine-overlook', 'glacier-boardwalk', 'ice-sea-ship'),
                  ('312 110 18 0 22', '255 118 62 -45 18', '448 100 128 0 20', '460 105 198 180 18')))
-CACHE = 'mcvulkanrt/D3D12PipelineCache'
-JAR = 'artifacts/mcvulkanrt-fabric-26.2-v1.0.9.jar'
+CACHE = 'luminaengine/D3D12PipelineCache'
+JAR = 'artifacts/lumina-engine-fabric-26.2-v0.1.0.jar'
 
 
 def now():
@@ -57,9 +57,9 @@ def discard_vm(launch, names):
 def gpu_diagnostics(launch, directory):
     launch['environmentOverrides'].update(RTR_RTXPT_GPU_TIMING='1', RTR_RTXPT_GPU_PROFILE=str(directory / 'gpu-stages.csv'),
                                           RTR_RTXPT_GPU_PROFILE_STRIDE='4')
-    launch['vm'].extend(('-Dmcvulkanrt.componentTiming=true', f'-Dmcvulkanrt.componentTimingFile={directory / "components.csv"}',
-                         '-Dmcvulkanrt.nativeSlowFrames=true', '-Dmcvulkanrt.nativeSlowFrameMillis=1000',
-                         f'-Dmcvulkanrt.nativeSlowFrameDirectory={directory / "native"}'))
+    launch['vm'].extend(('-Dluminaengine.componentTiming=true', f'-Dluminaengine.componentTimingFile={directory / "components.csv"}',
+                         '-Dluminaengine.nativeSlowFrames=true', '-Dluminaengine.nativeSlowFrameMillis=1000',
+                         f'-Dluminaengine.nativeSlowFrameDirectory={directory / "native"}'))
 
 
 def elevated_vtune(cfg):
@@ -199,9 +199,9 @@ def profile(root, variant):
         vtune = elevated_vtune(cfg) if gate or not dielectric else None
         launch, suite = stage_game(cfg, directory, Path(cfg['baseline']),
                                    args.warm_cache_from if dielectric else None, variant != 'original')
-        names = ['mcvulkanrt.captureSteadySeconds', 'mcvulkanrt.captureRoute', 'mcvulkanrt.benchmarkOutput']
+        names = ['luminaengine.captureSteadySeconds', 'luminaengine.captureRoute', 'luminaengine.benchmarkOutput']
         if dielectric:
-            names += ['mcvulkanrt.captureProfilerReadyFile', 'mcvulkanrt.sparseDirectVisibility']
+            names += ['luminaengine.captureProfilerReadyFile', 'luminaengine.sparseDirectVisibility']
             if args.jar:
                 names.append('fabric.addMods')
             if args.runtime_bin:
@@ -218,25 +218,25 @@ def profile(root, variant):
             if args.jar:
                 vm.append(f'-Dfabric.addMods={args.jar}')
             if args.sparse_direct_visibility:
-                vm.append('-Dmcvulkanrt.sparseDirectVisibility=true')
+                vm.append('-Dluminaengine.sparseDirectVisibility=true')
             if args.cache_audit:
-                vm.append('-Dmcvulkanrt.cacheAudit=true')
+                vm.append('-Dluminaengine.cacheAudit=true')
             if args.gl_timing:
-                vm.extend(('-Dmcvulkanrt.glFrameTimeline=true', '-Dmcvulkanrt.glShadowPassTiming=true'))
-            vm.append(f'-Dmcvulkanrt.benchmarkRenderDistance={args.render_distance}')
+                vm.extend(('-Dluminaengine.glFrameTimeline=true', '-Dluminaengine.glShadowPassTiming=true'))
+            vm.append(f'-Dluminaengine.benchmarkRenderDistance={args.render_distance}')
         elif variant == 'sparse':
-            vm.extend((f'-Dfabric.addMods={root / JAR}', '-Dmcvulkanrt.sparseDirectVisibility=true'))
+            vm.extend((f'-Dfabric.addMods={root / JAR}', '-Dluminaengine.sparseDirectVisibility=true'))
         poses = list(VIEWS.values())
         capture_route = args.route if dielectric and args.route else route(poses[0])
         full = args.mode.lower() == 'full'
         if full:
             capture_route += ';' + ';'.join(map(route, poses[1:]))
         seconds = args.seconds if dielectric else (12 if full else 5)
-        vm.extend((f'-Dmcvulkanrt.captureRoute={capture_route}', f'-Dmcvulkanrt.captureSteadySeconds={seconds}',
-                   f'-Dmcvulkanrt.benchmarkOutput={directory / "benchmark"}',
+        vm.extend((f'-Dluminaengine.captureRoute={capture_route}', f'-Dluminaengine.captureSteadySeconds={seconds}',
+                   f'-Dluminaengine.benchmarkOutput={directory / "benchmark"}',
                    f'-XX:StartFlightRecording=name=fixed_views,settings=profile,disk=true,dumponexit=true,filename={directory / "fixed-views.jfr"}'))
         if gate:
-            vm.append(f'-Dmcvulkanrt.captureProfilerReadyFile={directory / "vtune-ready.marker"}')
+            vm.append(f'-Dluminaengine.captureProfilerReadyFile={directory / "vtune-ready.marker"}')
         if variant != 'original':
             gpu_diagnostics(launch, directory)
         if dielectric and args.visibility_trace:
@@ -276,14 +276,14 @@ def probe(root):
     mods = directory / 'mods'
     mods.mkdir()
     discard_vm(launch, ('fabric.addMods', 'fabric.modsFolder', 'top.ceroxe.rt.rtxpt.runtime',
-                        'mcvulkanrt.captureRoute', 'mcvulkanrt.captureSteadySeconds',
-                        'mcvulkanrt.captureDielectricProbeReadyFile', 'mcvulkanrt.benchmarkOutput'))
+                        'luminaengine.captureRoute', 'luminaengine.captureSteadySeconds',
+                        'luminaengine.captureDielectricProbeReadyFile', 'luminaengine.benchmarkOutput'))
     launch['vm'].extend((f'-Dfabric.addMods={root / JAR}', f'-Dfabric.modsFolder={mods}',
-                         f'-Dtop.ceroxe.rt.rtxpt.runtime={root / "runtime/bin"}', '-Dmcvulkanrt.captureFrames=1',
-                         '-Dmcvulkanrt.captureWorldStages=true', '-Dmcvulkanrt.captureSteadySeconds=12',
-                         f'-Dmcvulkanrt.captureDielectricProbeReadyFile={marker}', f'-Dmcvulkanrt.benchmarkOutput={directory / "benchmark"}',
+                         f'-Dtop.ceroxe.rt.rtxpt.runtime={root / "runtime/bin"}', '-Dluminaengine.captureFrames=1',
+                         '-Dluminaengine.captureWorldStages=true', '-Dluminaengine.captureSteadySeconds=12',
+                         f'-Dluminaengine.captureDielectricProbeReadyFile={marker}', f'-Dluminaengine.benchmarkOutput={directory / "benchmark"}',
                          f'-XX:StartFlightRecording=name=dielectric_probe,settings=profile,disk=true,dumponexit=true,filename={directory / "probe.jfr"}',
-                         f'-Dmcvulkanrt.captureRoute={route(VIEWS[args.view])}'))
+                         f'-Dluminaengine.captureRoute={route(VIEWS[args.view])}'))
     launch['environmentOverrides'].update(RTR_DIELECTRIC_PROBE_MOTION=','.join(map(str, [*points[0]['world'][:3], 0, 1])),
                                           RTR_DIELECTRIC_PROBE_VIEWPORT='1', RTR_DIELECTRIC_PROBE_READY_FILE=str(marker))
     gpu_diagnostics(launch, directory)

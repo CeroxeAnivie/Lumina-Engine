@@ -100,7 +100,7 @@ def bundle = tasks.register('bundleFrameGeneration') {
     doLast {
         def license = new File(file(sdkRoot.get()), 'license.txt')
         def dll = bridge.get().asFile
-        def added = ['bin/FrameDeliveryProbe.dll': dll.bytes, 'licenses/MCVulkanRT-Streamline-LICENSE.txt': license.bytes,
+        def added = ['bin/FrameDeliveryProbe.dll': dll.bytes, 'licenses/LuminaEngine-Streamline-LICENSE.txt': license.bytes,
                      'bin/PrecompiledShaders/player-v1': '1\n'.getBytes('US-ASCII')]
         def archive = new File(temporaryDir, 'rtxpt-runtime.zip')
         def output = new File(temporaryDir, patchedJar.get().asFile.name)

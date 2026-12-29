@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "id": "mcvulkanrt-tests",
+  "id": "luminaengine-tests",
   "version": "1.0.0",
   "environment": "client",
-  "mixins": ["mcvulkanrt-benchmark.mixins.json"],
+  "mixins": ["luminaengine-benchmark.mixins.json"],
   "entrypoints": {
-    "fabric-client-gametest": ["top.ceroxe.mcvulkanrt.TerrainGameTest"]
+    "fabric-client-gametest": ["top.ceroxe.luminaengine.TerrainGameTest"]
   },
-  "depends": { "mcvulkanrt": "*", "fabric-client-gametest-api-v1": "*" }
+  "depends": { "luminaengine": "*", "fabric-client-gametest-api-v1": "*" }
 }

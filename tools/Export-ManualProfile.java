@@ -21,7 +21,7 @@ class ExportManualProfile {
             while (recording.hasMoreEvents()) {
                 var event = recording.readEvent();
                 String name = event.getEventType().getName();
-                if (!name.startsWith("mcvulkanrt.") && !JDK_EVENTS.contains(name)
+                if (!name.startsWith("luminaengine.") && !JDK_EVENTS.contains(name)
                         && !name.equals("top.ceroxe.rt.renderer.rtxpt.ResourcePacketMemory")) continue;
                 var start = event.getStartTime();
                 long utcNanos = start.getEpochSecond() * 1_000_000_000L + start.getNano();

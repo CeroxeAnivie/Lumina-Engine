@@ -17,7 +17,7 @@ FIXTURES = {
 JFR_STARTED = re.compile(r'\[jfr,startup\]\s+Started recording\b', re.IGNORECASE)
 FABRIC_STARTED = re.compile(r'Loading Minecraft .* with Fabric Loader', re.IGNORECASE)
 OLD_VM_OPTIONS = re.compile(
-    r'^-Dmcvulkanrt\.(nativeSlowFrames|nativeSlowFrameDirectory|nativeSlowFrameMillis|nativeSlowFrameLimit|'
+    r'^-Dluminaengine\.(nativeSlowFrames|nativeSlowFrameDirectory|nativeSlowFrameMillis|nativeSlowFrameLimit|'
     r'nativeSlowFrameWindowOnly|componentTiming|componentTimingFile|frameTrace|frameTraceFile|cpuFrameTimeline)(?:=|$)|'
     r'^-XX:StartFlightRecording=', re.IGNORECASE)
 CAPTURE_OPTIONS = (
@@ -76,18 +76,18 @@ def enable_recordings(launch, path, a, *, combined=False):
     native.mkdir(parents=True, exist_ok=False)
     vm = [option for option in launch['vm'] if not OLD_VM_OPTIONS.search(option)]
     launch['vm'] = vm + [
-        '-Dmcvulkanrt.nativeSlowFrames=true', '-Dmcvulkanrt.nativeSlowFrameWindowOnly=true',
-        f'-Dmcvulkanrt.nativeSlowFrameDirectory={native}', f'-Dmcvulkanrt.nativeSlowFrameMillis={a.native_slow_frame_millis}',
-        f'-Dmcvulkanrt.nativeSlowFrameLimit={a.native_slow_frame_limit}', '-Dmcvulkanrt.componentTiming=true',
-        f'-Dmcvulkanrt.componentTimingFile={path / "component-timing.csv"}', '-Dmcvulkanrt.frameTrace=true',
-        f'-Dmcvulkanrt.frameTraceFile={path / "frame-trace.csv"}',
-        '-Dmcvulkanrt.cpuFrameTimeline=true',
+        '-Dluminaengine.nativeSlowFrames=true', '-Dluminaengine.nativeSlowFrameWindowOnly=true',
+        f'-Dluminaengine.nativeSlowFrameDirectory={native}', f'-Dluminaengine.nativeSlowFrameMillis={a.native_slow_frame_millis}',
+        f'-Dluminaengine.nativeSlowFrameLimit={a.native_slow_frame_limit}', '-Dluminaengine.componentTiming=true',
+        f'-Dluminaengine.componentTimingFile={path / "component-timing.csv"}', '-Dluminaengine.frameTrace=true',
+        f'-Dluminaengine.frameTraceFile={path / "frame-trace.csv"}',
+        '-Dluminaengine.cpuFrameTimeline=true',
         '-XX:StartFlightRecording=name=steady,settings=profile,disk=true,dumponexit=true,maxsize=0,'
         f'filename={(path / "steady.jfr").as_posix()}',
     ]
     if combined:
-        launch['vm'] = [option for option in launch['vm'] if not re.match(r'^-Dmcvulkanrt\.glFrameTimeline(?:=|$)', option, re.I)]
-        launch['vm'].append('-Dmcvulkanrt.glFrameTimeline=true')
+        launch['vm'] = [option for option in launch['vm'] if not re.match(r'^-Dluminaengine\.glFrameTimeline(?:=|$)', option, re.I)]
+        launch['vm'].append('-Dluminaengine.glFrameTimeline=true')
         launch.setdefault('environmentOverrides', {}).update(
             RTR_RTXPT_GPU_TIMING='1', RTR_RTXPT_GPU_PROFILE_STRIDE='1', RTR_RTXPT_GPU_PROFILE=str(path / 'gpu-stages.csv'))
 

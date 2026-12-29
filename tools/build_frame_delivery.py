@@ -38,8 +38,8 @@ def msvc_environment():
     if not location or not vcvars.is_file():
         raise RuntimeError('Install Visual Studio x64 C++ build tools and the Windows SDK.')
     # vcvars64 is Microsoft's batch entry point. Import its environment; run cl without a shell.
-    environment = dict(os.environ, MCVRT_VCVARS=str(vcvars))
-    command = 'cmd.exe /d /u /c call "%MCVRT_VCVARS%" >nul && set'
+    environment = dict(os.environ, LUMINAENGINE_VCVARS=str(vcvars))
+    command = 'cmd.exe /d /u /c call "%LUMINAENGINE_VCVARS%" >nul && set'
     data = subprocess.check_output(command, executable=os.environ['COMSPEC'], env=environment).decode('utf-16-le')
     return dict(line.split('=', 1) for line in data.splitlines() if '=' in line and not line.startswith('='))
 

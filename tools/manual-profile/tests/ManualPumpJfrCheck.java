@@ -1,10 +1,10 @@
 import java.nio.file.Path;
 import jdk.jfr.Configuration;
 import jdk.jfr.Recording;
-import top.ceroxe.mcvulkanrt.bridge.FrameDeliveryJfrFixture;
-import top.ceroxe.mcvulkanrt.manualprofile.ManualFrameEvent;
-import top.ceroxe.mcvulkanrt.manualprofile.ManualPumpTiming;
-import static top.ceroxe.mcvulkanrt.manualprofile.ManualPumpTiming.Family.*;
+import top.ceroxe.luminaengine.bridge.FrameDeliveryJfrFixture;
+import top.ceroxe.luminaengine.manualprofile.ManualFrameEvent;
+import top.ceroxe.luminaengine.manualprofile.ManualPumpTiming;
+import static top.ceroxe.luminaengine.manualprofile.ManualPumpTiming.Family.*;
 
 /** Record through the real event type and accumulator, without a client or a window. */
 class ManualPumpJfrCheck {

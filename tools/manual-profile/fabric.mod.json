@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "id": "mcvulkanrt_manual_profile",
-  "version": "1.1.0",
-  "name": "MCVulkanRT manual recording",
+  "id": "luminaengine_manual_profile",
+  "version": "0.1.0",
+  "name": "Lumina Engine manual recording",
   "environment": "client",
-  "entrypoints": {"preLaunch": ["top.ceroxe.mcvulkanrt.manualprofile.ManualRecording"]},
-  "mixins": ["mcvulkanrt-manual-frame.json", "mcvulkanrt-manual-interop.json"],
-  "depends": {"mcvulkanrt": "1.0.11", "minecraft": "26.2"}
+  "entrypoints": {"preLaunch": ["top.ceroxe.luminaengine.manualprofile.ManualRecording"]},
+  "mixins": ["luminaengine-manual-frame.json", "luminaengine-manual-interop.json"],
+  "depends": {"luminaengine": "0.1.0", "minecraft": "26.2"}
 }

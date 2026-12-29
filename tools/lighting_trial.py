@@ -64,7 +64,7 @@ def choose(root, trial, mode, input_id, manifest=None):
     props = {'resolveTrial': gl, 'resolveWork': audit,
              'visibleSurfaceShadow': stack or trial == 'owners', 'visibleSurfaceAligned': stack or trial == 'owners',
              'nativeReadyClock': mode == 'clock'}
-    vm = ['-Dmcvulkanrt.' + k + '=' + str(v).lower() for k, v in props.items()]
+    vm = ['-Dluminaengine.' + k + '=' + str(v).lower() for k, v in props.items()]
     spec = dict(trial=trial, mode=mode, diagnostic=mode != 'timing', resolveWork=audit,
                 mask=mask, jar=manifest['locked.jar'], runtime_files=files, overlays=overlays,
                 vm=vm, environment=env)

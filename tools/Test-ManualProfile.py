@@ -15,12 +15,12 @@ class ManualTiming(unittest.TestCase):
     def test_dxgi_stage_timings_attach_to_the_presenting_base_frame(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
-            lines = [f'mcvulkanrt.ManualFrame\t{start}\t1\tordinal={ordinal}\tcpuStart={start}'
+            lines = [f'luminaengine.ManualFrame\t{start}\t1\tordinal={ordinal}\tcpuStart={start}'
                      for ordinal, start in enumerate((100, 20_000_100, 40_000_100), 1)]
             fields = ('deliveryFrame=41\tmodeChange=1\thistoryReset=true\tdrainNs=0\toptionsNs=1000'
                       '\tconstantsNs=2000\tslotNs=3000\tinputFenceNs=0\tglCopyNs=4000'
                       '\td3dSubmitNs=5000\tpresentNs=8000000\tstateNs=6000')
-            lines.append('mcvulkanrt.FrameDeliveryTiming\t20000100\t9000000\tcpuStart=20000100\t' + fields)
+            lines.append('luminaengine.FrameDeliveryTiming\t20000100\t9000000\tcpuStart=20000100\t' + fields)
             (folder / 'events.tsv').write_text('\n'.join(lines), encoding='utf-8')
             _, frames = report['report'](folder, 16.67)
             self.assertEqual(frames[0]['frame_delivery'], [])
@@ -36,18 +36,18 @@ class ManualTiming(unittest.TestCase):
         first = 'RESIDENT_RTXPT_SCENE: nativeLifecycle=true, cameraSelectionChurn=false, sections=4, extent=854x498'
         water = 'LIQUID_MEDIA_READY: nativeBoundaries=true, analyticAbsorption=true, sections=4'
         ready = [defaults, first, water]
-        frame = 'mcvulkanrt.ManualFrame\t{t}\t1\tordinal={i}\tcpuStart={t}\tinWorld=true\tpaused=false\tfocused=true'
-        timing = 'mcvulkanrt.LightingFrameTiming\t3\t0\tsequence={seq}\tsubmitStart=2\tsubmitEnd=3\tpresented={presented}'
+        frame = 'luminaengine.ManualFrame\t{t}\t1\tordinal={i}\tcpuStart={t}\tinWorld=true\tpaused=false\tfocused=true'
+        timing = 'luminaengine.LightingFrameTiming\t3\t0\tsequence={seq}\tsubmitStart=2\tsubmitEnd=3\tpresented={presented}'
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             log = folder / 'client.log'
             def check(messages, expected, seq=100, presented='true'):
                 if messages is not None:
-                    log.write_text(''.join('[02:25:00] [Render thread/INFO] (MCVulkanRT) '+msg+'\n' for msg in messages), encoding='utf-8')
+                    log.write_text(''.join('[02:25:00] [Render thread/INFO] (Lumina Engine) '+msg+'\n' for msg in messages), encoding='utf-8')
                 else:
                     log.unlink(missing_ok=True)
                 lines = [frame.format(t=1, i=1), frame.format(t=4_032_259, i=2),
-                         'mcvulkanrt.GlFrameTimeline\t2\t0\tcpuStart=2\tsequence=100', timing.format(seq=seq, presented=presented)]
+                         'luminaengine.GlFrameTimeline\t2\t0\tcpuStart=2\tsequence=100', timing.format(seq=seq, presented=presented)]
                 (folder / 'events.tsv').write_text('\n'.join(lines), encoding='utf-8')
                 summary, _ = report['report'](folder, 35)
                 self.assertEqual(summary['foreground']['average_fps'], 248)
@@ -93,9 +93,9 @@ class ManualTiming(unittest.TestCase):
         for i, (start, x, focus) in enumerate([(1, 0, 'true'), (9_000_001, 1, 'true'),
                                               (49_000_001, 2, 'true'), (60_000_001, 2, 'false')], 1):
             fields = dict(pose(i, x), cpuStart=start, inWorld='true', paused='false', focused=focus)
-            lines.append('\t'.join(['mcvulkanrt.ManualFrame', str(start), '1', *(f'{k}={v}' for k,v in fields.items())]))
-        lines.extend(['mcvulkanrt.GlFrameTimeline\t2\t0\tcpuStart=2\tsequence=100',
-                      'mcvulkanrt.LightingFrameTiming\t3\t0\tsequence=100\tsubmitStart=2\tsubmitEnd=3\tpresented=true'])
+            lines.append('\t'.join(['luminaengine.ManualFrame', str(start), '1', *(f'{k}={v}' for k,v in fields.items())]))
+        lines.extend(['luminaengine.GlFrameTimeline\t2\t0\tcpuStart=2\tsequence=100',
+                      'luminaengine.LightingFrameTiming\t3\t0\tsequence=100\tsubmitStart=2\tsubmitEnd=3\tpresented=true'])
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'events.tsv'
             path.write_text('\n'.join(lines), encoding='utf-8')

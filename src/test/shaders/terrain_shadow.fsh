@@ -1,5 +1,5 @@
 #version 330
-#moj_import <mcvulkanrt:resolve_trial.glsl>
+#moj_import <luminaengine:resolve_trial.glsl>
 #moj_import <minecraft:fog.glsl>
 layout(std140) uniform OpticalFrame {
     mat4 ViewFromClip; mat4 ViewRotation; mat4 ClipFromWorldVector;
@@ -32,11 +32,11 @@ uniform usampler2D ReceiverIdentitySampler;
 #endif
 #ifdef INLINE_RECEIVER_PLANE
 uniform sampler2D ReceiverDistanceSampler;
-#moj_import <mcvulkanrt:receiver_plane.glsl>
+#moj_import <luminaengine:receiver_plane.glsl>
 #else
 uniform sampler2D ReceiverPlaneSampler;
 #endif
-#moj_import <mcvulkanrt:receiver_geometry.glsl>
+#moj_import <luminaengine:receiver_geometry.glsl>
 #endif
 #if OPTICAL_DIFFUSE || defined(CUTOUT_LAYERS)
 uniform sampler2D ReceiverMotionSampler;
@@ -50,13 +50,13 @@ out vec4 fragColor;
 #define RECEIVER_TRACE 0
 #endif
 #if defined(CUTOUT_LAYERS) || defined(CUTOUT_WITNESSES)
-#moj_import <mcvulkanrt:cutout_layers.glsl>
+#moj_import <luminaengine:cutout_layers.glsl>
 #endif
 #ifdef CUTOUT_LAYERS
 #define DEFER_LAYER_OWNER
 vec4 layerMaterial;
 #endif
-#moj_import <mcvulkanrt:surface_correspondence.glsl>
+#moj_import <luminaengine:surface_correspondence.glsl>
 #if RECEIVER_TRACE
 vec3 probeBase=vec3(1.);
 vec4 traceTaps=vec4(0.),traceRing=vec4(0.),traceAnchor=vec4(-1.);
@@ -324,7 +324,7 @@ vec3 packedDisplayGain(SurfaceDescriptor s,DirectFootprint f,vec3 factor,ivec2 a
     return factor;
 }
 #ifndef CUTOUT_LAYERS
-#moj_import <mcvulkanrt:surface_contours.glsl>
+#moj_import <luminaengine:surface_contours.glsl>
 #endif
 #endif
 vec3 addedRadiance(vec4 material,vec3 specular, vec3 indirect,out float shelter) {
@@ -405,12 +405,12 @@ vec4 traceOutput(vec3 gain,vec3 base,float weight){
 #endif
 }
 #endif
-#moj_import <mcvulkanrt:surface_resolve.glsl>
+#moj_import <luminaengine:surface_resolve.glsl>
 #ifdef CUTOUT_LAYERS
 void shadeLayer(float z,vec3 raster,vec4 packet,float coverage){
     fragColor=shadeSurface(z,raster,packet,layerMaterial,coverage);
 }
-#moj_import <mcvulkanrt:cutout_resolve.glsl>
+#moj_import <luminaengine:cutout_resolve.glsl>
 #else
 void main(){
     ivec2 p=ivec2(gl_FragCoord.xy);

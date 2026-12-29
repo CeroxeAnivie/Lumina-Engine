@@ -15,7 +15,7 @@ from capture_artifacts import read_json
 from replay_preparation import STAGED_MOD_PREFIX, prepare_replay, sha256, staged_mod_argument, write_json
 
 
-FRAGMENTS = tuple(f'assets/mcvulkanrt/shaders/precompiled/{api}/dielectric_composite.fsh.spv' for api in ('gl', 'vk'))
+FRAGMENTS = tuple(f'assets/luminaengine/shaders/precompiled/{api}/dielectric_composite.fsh.spv' for api in ('gl', 'vk'))
 NATIVE = ('rtrenderer_rtxpt.dll', 'AdapterShaders/app/ProcessingPasses/RtrNativeDielectric.bin')
 POINT = '-686,66.921875,254.546875'
 FIRST, LAST = 149, 170  # Includes the identical outward/return poses at 151 and 167.
@@ -63,7 +63,7 @@ def prepare(args):
     env.update(RTR_DIELECTRIC_PROBE_MOTION=f'{POINT},0,{LAST-FIRST+1}',
                RTR_DIELECTRIC_PROBE_FIRST_TIME_NS=str(FIRST*1_000_000_000//60),
                RTR_DIELECTRIC_PROBE_VIEWPORT='1')
-    launch['vm'].append('-Dmcvulkanrt.glassForensics=true')
+    launch['vm'].append('-Dluminaengine.glassForensics=true')
     write_json(output / 'glass-trace-inputs.json', {
         'sourceModSha256': sha256(original), 'loadedModSha256': sha256(staged),
         'fragmentSha256': {k: hashlib.sha256(v).hexdigest() for k, v in selected.items()},

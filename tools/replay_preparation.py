@@ -13,14 +13,14 @@ from capture_artifacts import read_json
 RUNTIME_MEMBER = "META-INF/native/windows-x86_64/rtxpt-runtime.zip"
 RTXPT_JAR_PREFIX = "META-INF/jars/renderer-rtxpt-adapter-"
 STAGED_MOD_PREFIX = "-Dfabric.addMods="
-# TerrainRenderer passes <game>/mcvulkanrt to the bridge, even with a runtime bin override.
-PIPELINE_LIBRARY = Path("mcvulkanrt/D3D12PipelineCache/pipeline-library.bin")
+# TerrainRenderer passes <game>/luminaengine to the bridge, even with a runtime bin override.
+PIPELINE_LIBRARY = Path("luminaengine/D3D12PipelineCache/pipeline-library.bin")
 PIPELINE_LIBRARY_FORMAT = b"RTR-D3D12-PIPELINE-LIBRARY-1"
 # Matches the bridge's persisted D3D12 pipeline-library format limit.
 PIPELINE_LIBRARY_MAX_BYTES = 64 * 1024 * 1024
 DIAGNOSTIC_FLAGS = (
-    "-XX:StartFlightRecording", "-Dmcvulkanrt.nativeSlowFrame",
-    "-Dmcvulkanrt.componentTiming", "-Dmcvulkanrt.frameTrace",
+    "-XX:StartFlightRecording", "-Dluminaengine.nativeSlowFrame",
+    "-Dluminaengine.componentTiming", "-Dluminaengine.frameTrace",
 )
 
 
@@ -134,21 +134,21 @@ def prepare_replay(source, save, output, visual):
         "sha256": hashlib.sha256(library_contents).hexdigest(),
     }
     manifest.pop("gradleArguments", None)
-    replaced = ("-Dmcvulkanrt.benchmarkOutput=", "-Dfabric.modsFolder=", "-Dtop.ceroxe.rt.rtxpt.runtime=")
+    replaced = ("-Dluminaengine.benchmarkOutput=", "-Dfabric.modsFolder=", "-Dtop.ceroxe.rt.rtxpt.runtime=")
     flags = [arg for arg in launch["vm"] if not arg.startswith(DIAGNOSTIC_FLAGS + replaced)]
-    flags += [f"-Dmcvulkanrt.benchmarkOutput={reports}", f"-Dfabric.modsFolder={mods}",
+    flags += [f"-Dluminaengine.benchmarkOutput={reports}", f"-Dfabric.modsFolder={mods}",
               f"-Dtop.ceroxe.rt.rtxpt.runtime={bin_dir}"]
     if visual:
-        flags = [arg for arg in flags if not arg.startswith(("-Dmcvulkanrt.waterSweepRoute=",
-                 "-Dmcvulkanrt.waterSweepTiming=", "-Dmcvulkanrt.waterSweepSteadyTimingCycles="))]
+        flags = [arg for arg in flags if not arg.startswith(("-Dluminaengine.waterSweepRoute=",
+                 "-Dluminaengine.waterSweepTiming=", "-Dluminaengine.waterSweepSteadyTimingCycles="))]
         fixture.update(route=visual, timingOnly=False)
         if visual == "glass":
-            flags.append("-Dmcvulkanrt.glassSweepSave=water-sweep")
+            flags.append("-Dluminaengine.glassSweepSave=water-sweep")
             manifest["suite"] = "LightingCorrectness"
         else:
             # Paired camera routes need identical wave time, independent of render latency.
-            flags = [arg for arg in flags if not arg.startswith("-Dmcvulkanrt.waterSweepMotion=")]
-            flags.extend((f"-Dmcvulkanrt.waterSweepRoute={visual}", "-Dmcvulkanrt.waterSweepMotion=combined"))
+            flags = [arg for arg in flags if not arg.startswith("-Dluminaengine.waterSweepMotion=")]
+            flags.extend((f"-Dluminaengine.waterSweepRoute={visual}", "-Dluminaengine.waterSweepMotion=combined"))
             fixture["motion"] = "combined"
     launch.update(host=str(host), hostSha256=sha256(host).lower(), directory=str(game), vm=flags)
     write_json(output / "suite.json", manifest)

@@ -32,7 +32,7 @@ def main():
     reference = read_json(args.baseline / 'performance-capture/performance-summary.json')
     if (reference['route'], reference['resolution'], reference['frames']['frames']) != ('ocean-floor', '2560x1494', 1407):
         raise ValueError(f'Baseline does not match the 16-cycle 2560x1494 ocean-floor route: {args.baseline}')
-    cache = stage / 'game/mcvulkanrt/D3D12PipelineCache/pipeline-library.bin'
+    cache = stage / 'game/luminaengine/D3D12PipelineCache/pipeline-library.bin'
     if args.reuse_stage:
         if file_hash(cache) != file_hash(args.cache_seed):
             raise ValueError('Frozen stage uses a different PSO seed')
@@ -46,9 +46,9 @@ def main():
     run_tool('Prepare-WaterSweepReplay.py', stage, args.save_directory, replay)
     descriptor = replay / 'launch.json'
     launch = read_json(descriptor)
-    launch['vm'].extend(('-Dmcvulkanrt.nativeSampleStride=12', '-Dmcvulkanrt.scheduledLighting=true'))
+    launch['vm'].extend(('-Dluminaengine.nativeSampleStride=12', '-Dluminaengine.scheduledLighting=true'))
     if args.gl_frame_timeline:
-        launch['vm'].append('-Dmcvulkanrt.glFrameTimeline=true')
+        launch['vm'].append('-Dluminaengine.glFrameTimeline=true')
     write_json(descriptor, launch)
     env = dict(os.environ, RTR_RTXPT_GPU_PROFILE=str(replay / 'gpu-stages.csv'), RTR_RTXPT_GPU_PROFILE_STRIDE='3')
     run_tool('invoke_performance_capture.py', '--descriptor', descriptor, '--baseline', args.baseline,

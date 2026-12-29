@@ -1,15 +1,15 @@
 #version 330
-#moj_import <mcvulkanrt:weather_field.glsl>
-#moj_import <mcvulkanrt:bounce_field.glsl>
-#moj_import <mcvulkanrt:irradiance_field.glsl>
-#moj_import <mcvulkanrt:receiver_irradiance.glsl>
+#moj_import <luminaengine:weather_field.glsl>
+#moj_import <luminaengine:bounce_field.glsl>
+#moj_import <luminaengine:irradiance_field.glsl>
+#moj_import <luminaengine:receiver_irradiance.glsl>
 uniform sampler2D InSampler;
 uniform sampler2D DepthSampler;
-#moj_import <mcvulkanrt:receiver_geometry.glsl>
+#moj_import <luminaengine:receiver_geometry.glsl>
 uniform sampler2D ReceiverMotionSampler;
 uniform sampler2D ReceiverMaterialSampler;
 uniform sampler2D NativeSampler;
-#moj_import <mcvulkanrt:receiver_fill.glsl>
+#moj_import <luminaengine:receiver_fill.glsl>
 in vec2 texCoord;
 out vec4 fragColor;
 const float LOCAL_DIFFUSE_FILL_STRENGTH = 0.5;

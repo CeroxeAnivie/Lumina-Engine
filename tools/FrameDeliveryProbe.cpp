@@ -86,7 +86,7 @@ struct PresentationWindow {
     ~PresentationWindow() { if (hwnd) DestroyWindow(hwnd); }
     void open(HWND parent, UINT width, UINT height) {
         const HINSTANCE instance = GetModuleHandleW(nullptr);
-        constexpr auto name = L"MCVulkanRT.PresentationProbe";
+        constexpr auto name = L"LuminaEngine.PresentationProbe";
         WNDCLASSW type{};
         type.lpfnWndProc = presentationWindowProc;
         type.hInstance = instance;
@@ -166,7 +166,7 @@ struct Bridge {
         }
         ComPtr<IDXGIAdapter> adapter;
         check(factory->EnumAdapterByLuid(luid, IID_PPV_ARGS(&adapter)), "Match D3D12 adapter to OpenGL");
-        const char* isolated = std::getenv("MCVULKANRT_FG_ISOLATE_DEVICE");
+        const char* isolated = std::getenv("LUMINAENGINE_FG_ISOLATE_DEVICE");
         if (streamline && isolated && isolated[0] == '1') {
             check(createPresentationDevice(adapter.Get()), "Create isolated presentation device");
             std::fprintf(stderr, "Frame delivery: isolated D3D12 device\n");
@@ -451,7 +451,7 @@ void raise(JNIEnv* env, const std::exception& error) {
 }
 }
 
-extern "C" JNIEXPORT jlong JNICALL Java_top_ceroxe_mcvulkanrt_bridge_FrameDeliveryProbe_open(
+extern "C" JNIEXPORT jlong JNICALL Java_top_ceroxe_luminaengine_bridge_FrameDeliveryProbe_open(
         JNIEnv* env, jclass, jlong hwnd, jint width, jint height, jstring sdkPath) {
     try {
         std::wstring directory;
@@ -467,19 +467,19 @@ extern "C" JNIEXPORT jlong JNICALL Java_top_ceroxe_mcvulkanrt_bridge_FrameDelive
         return 0;
     }
 }
-extern "C" JNIEXPORT void JNICALL Java_top_ceroxe_mcvulkanrt_bridge_FrameDeliveryProbe_beginInput(
+extern "C" JNIEXPORT void JNICALL Java_top_ceroxe_luminaengine_bridge_FrameDeliveryProbe_beginInput(
         JNIEnv* env, jclass, jlong handle) {
     try {
         reinterpret_cast<Bridge*>(handle)->streamline->beginInput();
     } catch (const std::exception& error) { raise(env, error); }
 }
-extern "C" JNIEXPORT void JNICALL Java_top_ceroxe_mcvulkanrt_bridge_FrameDeliveryProbe_beginRender(
+extern "C" JNIEXPORT void JNICALL Java_top_ceroxe_luminaengine_bridge_FrameDeliveryProbe_beginRender(
         JNIEnv* env, jclass, jlong handle) {
     try {
         reinterpret_cast<Bridge*>(handle)->streamline->beginRender();
     } catch (const std::exception& error) { raise(env, error); }
 }
-extern "C" JNIEXPORT void JNICALL Java_top_ceroxe_mcvulkanrt_bridge_FrameDeliveryProbe_useOpenGl(
+extern "C" JNIEXPORT void JNICALL Java_top_ceroxe_luminaengine_bridge_FrameDeliveryProbe_useOpenGl(
         JNIEnv* env, jclass, jlong handle, jint width, jint height) {
     try {
         auto& bridge = *reinterpret_cast<Bridge*>(handle);
@@ -487,7 +487,7 @@ extern "C" JNIEXPORT void JNICALL Java_top_ceroxe_mcvulkanrt_bridge_FrameDeliver
         if (width > 0 && height > 0) bridge.resize(width, height);
     } catch (const std::exception& error) { raise(env, error); }
 }
-extern "C" JNIEXPORT jint JNICALL Java_top_ceroxe_mcvulkanrt_bridge_FrameDeliveryProbe_deliver(
+extern "C" JNIEXPORT jint JNICALL Java_top_ceroxe_luminaengine_bridge_FrameDeliveryProbe_deliver(
         JNIEnv* env, jclass, jlong handle, jint color, jboolean vsync, jint depth, jint motion, jint hudless, jfloatArray values) {
     try {
         float constants[80];
@@ -499,7 +499,7 @@ extern "C" JNIEXPORT jint JNICALL Java_top_ceroxe_mcvulkanrt_bridge_FrameDeliver
         return 0;
     }
 }
-extern "C" JNIEXPORT jint JNICALL Java_top_ceroxe_mcvulkanrt_bridge_FrameDeliveryProbe_deliverMeasured(
+extern "C" JNIEXPORT jint JNICALL Java_top_ceroxe_luminaengine_bridge_FrameDeliveryProbe_deliverMeasured(
         JNIEnv* env, jclass, jlong handle, jint color, jboolean vsync, jint depth, jint motion, jint hudless,
         jfloatArray values, jlongArray stages) {
     try {
@@ -516,7 +516,7 @@ extern "C" JNIEXPORT jint JNICALL Java_top_ceroxe_mcvulkanrt_bridge_FrameDeliver
         return 0;
     }
 }
-extern "C" JNIEXPORT void JNICALL Java_top_ceroxe_mcvulkanrt_bridge_FrameDeliveryProbe_destroy(
+extern "C" JNIEXPORT void JNICALL Java_top_ceroxe_luminaengine_bridge_FrameDeliveryProbe_destroy(
         JNIEnv*, jclass, jlong handle) {
     delete reinterpret_cast<Bridge*>(handle);
 }

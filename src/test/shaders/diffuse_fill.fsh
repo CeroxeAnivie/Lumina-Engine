@@ -1,7 +1,7 @@
 #version 330
-#moj_import <mcvulkanrt:weather_field.glsl>
+#moj_import <luminaengine:weather_field.glsl>
 uniform sampler2D DepthSampler;
-#moj_import <mcvulkanrt:bounce_field.glsl>
+#moj_import <luminaengine:bounce_field.glsl>
 in vec2 texCoord;
 out vec4 fragColor;
 

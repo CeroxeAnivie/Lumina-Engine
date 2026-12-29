@@ -42,7 +42,7 @@ def assert_hidden_host(host_path, game_directory, runtime_bin=None):
     if not host_path.is_file():
         raise ValueError(f'Native JVM host is missing: {host_path}')
     host_directory = host_path.parent
-    managed_root = resolve(game_directory) / 'mcvulkanrt'
+    managed_root = resolve(game_directory) / 'luminaengine'
     host_in_managed = path_within(host_directory, managed_root)
     if runtime_bin:
         runtime_bin = resolve(runtime_bin, game_directory)
@@ -108,7 +108,7 @@ def verify_suite(manifest, descriptor, log, flags, fixture):
         'TorchCorners': ('TORCH_CORNERS_PASS', 'Missing final torch corner verification'),
         'LightingCorrectness': ('LIGHT_BRIGHTNESS_ACCEPTANCE_OK', 'Missing final static and dynamic lighting verification'),
         'OreVeins': ('ORE_VEIN_ROOM_PASS', 'Missing diamond ore dark-room verification'),
-        'WaterfallFaces': ('WATERFALL_FACES_PASS mode=' + ('vanilla' if '-Dmcvulkanrt.vanillaWater=true' in flags else 'effect'), 'Missing WaterfallFaces verification'),
+        'WaterfallFaces': ('WATERFALL_FACES_PASS mode=' + ('vanilla' if '-Dluminaengine.vanillaWater=true' in flags else 'effect'), 'Missing WaterfallFaces verification'),
         'ModelGlass': ('MODEL_GLASS_PASS', 'Missing glass transmission verification'),
         'ContentBlocks': ('CONTENT_BLOCKS_PASS', 'Missing content block verification')}
     if suite in expected_markers:
@@ -126,15 +126,15 @@ def verify_suite(manifest, descriptor, log, flags, fixture):
         if result.returncode:
             raise RuntimeError('Lamp face image verification failed')
     if suite == 'CinematicAtmosphere':
-        stage_capture = '-Dmcvulkanrt.captureWorldStages=true' in flags
+        stage_capture = '-Dluminaengine.captureWorldStages=true' in flags
         if stage_capture:
-            route_flags = [flag.split('=', 1)[1] for flag in flags if flag.startswith('-Dmcvulkanrt.captureRoute=')]
-            frame_flags = [flag.split('=', 1)[1] for flag in flags if flag.startswith('-Dmcvulkanrt.captureFrames=')]
+            route_flags = [flag.split('=', 1)[1] for flag in flags if flag.startswith('-Dluminaengine.captureRoute=')]
+            frame_flags = [flag.split('=', 1)[1] for flag in flags if flag.startswith('-Dluminaengine.captureFrames=')]
             counts = [int(frame_flags[-1])] if frame_flags else [1]
             if route_flags:
                 counts = [int(stop.split('|')[3]) for stop in route_flags[-1].split(';')]
             capture_root = Path(manifest['runDirectory']) / 'world-stages'
-            if '-Dmcvulkanrt.lightingRegression=true' in flags:
+            if '-Dluminaengine.lightingRegression=true' in flags:
                 capture_root /= 'dolly'
             for stop, count in enumerate(counts):
                 capture = capture_root / f'stop-{stop}' if route_flags else capture_root
@@ -173,12 +173,12 @@ def launch_suite(descriptor, *, log_path=None, show_window=False, check_only=Fal
         if run_directory != isolated or isolated.is_symlink():
             raise ValueError('Hidden clients require an isolated game directory inside this run; prepare a fresh suite')
     flags = launcher['vm']
-    actual_visible = ('-Dmcvulkanrt.visibleAcceptance=true' in flags or '-Dmcvulkanrt.visibleMotionDemo=true' in flags)
+    actual_visible = ('-Dluminaengine.visibleAcceptance=true' in flags or '-Dluminaengine.visibleMotionDemo=true' in flags)
     if actual_visible != visible:
         raise ValueError('Launch visibility differs from the suite manifest')
-    if visible and '-Dmcvulkanrt.debugSpecularPlane=true' in flags:
+    if visible and '-Dluminaengine.debugSpecularPlane=true' in flags:
         raise ValueError('The reflection diagnostic is only available in hidden suites')
-    if visible and not all(flag in flags for flag in ('-Dmcvulkanrt.normalTerrain=true', '-Dmcvulkanrt.creativeBenchmark=true')):
+    if visible and not all(flag in flags for flag in ('-Dluminaengine.normalTerrain=true', '-Dluminaengine.creativeBenchmark=true')):
         raise ValueError('Manual acceptance requires normal terrain and creative mode')
     if not visible and manifest['suite'] != 'NativeTests':
         runtime_flags = [flag.split('=', 1)[1] for flag in flags if flag.startswith('-Dtop.ceroxe.rt.rtxpt.runtime=')]
@@ -191,9 +191,9 @@ def launch_suite(descriptor, *, log_path=None, show_window=False, check_only=Fal
         fixture = read_json(fixture_path)
         if not isinstance(fixture.get('vanillaWater'), bool):
             raise ValueError('WaterSweep fixture is missing its expected water mode')
-        if fixture['vanillaWater'] != ('-Dmcvulkanrt.vanillaWater=true' in flags):
+        if fixture['vanillaWater'] != ('-Dluminaengine.vanillaWater=true' in flags):
             raise ValueError('WaterSweep launch options do not match the fixture water mode; prepare a fresh suite')
-        if fixture.get('skipOpticalDiffuse') != ('-Dmcvulkanrt.disableOpticalDiffuse=true' in flags):
+        if fixture.get('skipOpticalDiffuse') != ('-Dluminaengine.disableOpticalDiffuse=true' in flags):
             raise ValueError('WaterSweep launch options do not match the fixture optical diffuse mode; prepare a fresh suite')
     executable, *command = tool_command('invoke_prepared_rtxpt_client.py', '--descriptor', descriptor, '--log-path', log)
     if manifest['suite'] == 'WindowedManual':

@@ -1,4 +1,4 @@
-package top.ceroxe.mcvulkanrt.manualprofile;
+package top.ceroxe.luminaengine.manualprofile;
 
 import com.sun.jna.Platform;
 import com.sun.jna.platform.win32.Kernel32;

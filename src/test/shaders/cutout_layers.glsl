@@ -21,7 +21,7 @@ const uint RESOLVED_OWNER=0x80000000u;
 const uint RASTER_OWNER=0x40000000u;
 // Preserve the nonnegative light packet, including zero, under the sign tag.
 float rasterSky(float sky){return uintBitsToFloat(floatBitsToUint(sky)|0x80000000u);}
-#moj_import <mcvulkanrt:cutout_spill.glsl>
+#moj_import <luminaengine:cutout_spill.glsl>
 // The optional tail after the tile bits consists of power-of-two bank
 // counters. Each ray belongs to one bank, regardless of submission order.
 // A dense patch shares capacity with distant pixels rather than exhausting

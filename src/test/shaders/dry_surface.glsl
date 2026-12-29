@@ -8,7 +8,7 @@ layout(std140) uniform DrySurfaceFrame {
     vec4 NightSky;
     vec4 LabFrame;
 };
-#moj_import <mcvulkanrt:lab_material.glsl>
+#moj_import <luminaengine:lab_material.glsl>
 #ifndef ALPHA_CUTOUT
 struct RainTile { ivec4 location; uvec4 heights[32]; };
 layout(std140) uniform RainColumns { RainTile rainTiles[25]; };

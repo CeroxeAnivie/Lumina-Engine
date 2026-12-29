@@ -1,12 +1,12 @@
 # 单 JAR 渲染功能与光影包验收
 
-**长期目标：玩家只安装一个 MCVulkanRT JAR，就能继续使用原有的模组、资源包和 Iris 光影包。** MCVulkanRT 需要独立提供区块与实体渲染、性能优化、视频设置、第三方模组所用接口，以及光影包加载、渲染、切换和设置。最终验收实例不另装地形渲染器和光影加载器，保留其余模组和包，按玩家原有的使用流程对照功能、画面、兼容性和性能。
+**长期目标：玩家只安装一个 Lumina Engine JAR，就能继续使用原有的模组、资源包和 Iris 光影包。** Lumina Engine 需要独立提供区块与实体渲染、性能优化、视频设置、第三方模组所用接口，以及光影包加载、渲染、切换和设置。最终验收实例不另装地形渲染器和光影加载器，保留其余模组和包，按玩家原有的使用流程对照功能、画面、兼容性和性能。
 
 **渲染功能和优化必须同时覆盖普通渲染和 RT 接管后的实际渲染路径。** RT 关闭和 RT 接管成功时分别验收功能、画面、兼容性和性能。实测渲染帧时关闭 FG，另做 FG 和 RT 热切换回归。
 
 首个验收里程碑以 Minecraft 26.2 Fabric 的地形渲染对照实例（渲染器版本 0.9.1）为基准，按可观察行为、公开接口和固定场景独立实现。长期目标要求通过双模式验收，并在启用 Iris 光影包时再次验收这些功能。
 
-MCVulkanRT 自有的 Minecraft/Fabric 代码采用限制竞品利用的[源码可见许可](../LICENSE)，随 JAR 发布。独立 API、原生组件及第三方代码各自适用相应许可。
+Lumina Engine 自有的 Minecraft/Fabric 代码采用限制竞品利用的[源码可见许可](../LICENSE)，随 JAR 发布。独立 API、原生组件及第三方代码各自适用相应许可。
 
 ## Iris 与组合替代验收
 
@@ -29,7 +29,7 @@ MCVulkanRT 自有的 Minecraft/Fabric 代码采用限制竞品利用的[源码�
 
 ## 渲染功能的双模式验收
 
-1. 分开准备基准渲染实例和只装 MCVulkanRT 的实例。核对 Fabric 已加载模组，固定世界、相机路线、视距、分辨率、画质、资源包、JVM 和驱动。
+1. 分开准备基准渲染实例和只装 Lumina Engine 的实例。核对 Fabric 已加载模组，固定世界、相机路线、视距、分辨率、画质、资源包、JVM 和驱动。
 2. **RT 关闭、FG 关闭**：与基准实例对照画面正确性、区块更新、功能、模组和资源包兼容性。固定场景重复采样，比较渲染帧时间、长帧、区块构建和上传、内存及显存；不以单次平均 FPS 代替验收。
 3. **RT 接管成功、FG 关闭**：确认 RT 真实输出，并验证同一功能清单、画面正确性、兼容性和渲染路径计数。用同一 RT 配置比较优化启停或改动前后的结果，证明优化仍在工作；不能用基准实例非 RT 的整帧时间代替 RT 对照。
 4. **RT 热切换和 FG 回归**：场景内反复开关 RT，再在支持设备上验证 FG。区块选择、队列、网格上传、动画和资源重载不中断，RT 场景无漏面、漏光或残影。FG 生成帧不算入渲染性能成绩。
@@ -37,11 +37,11 @@ MCVulkanRT 自有的 Minecraft/Fabric 代码采用限制竞品利用的[源码�
 
 ## Fabric Renderer API 验收范围
 
-当前项目依赖的 Fabric API 随包提供 Indigo 作为 Fabric Renderer API 的默认实现，MCVulkanRT 尚未注册自己的 `Renderer` 实现。单装验收因此要确认未另装地形渲染器时 `Renderer` 服务仍由 Fabric API 正常提供，并分别验证自定义方块与物品模型的 Indigo 网格能通过 MCVulkanRT 捕获流程；液体、镂空/透明材质及模组自定义顶点也要检查 RT 几何、贴图和光照结果。若后续改由 MCVulkanRT 实现 Renderer，必须完整满足公开 API 契约后再声明接管，不能只为满足注册检查而返回一个不参与实际网格生成的适配器。
+当前项目依赖的 Fabric API 随包提供 Indigo 作为 Fabric Renderer API 的默认实现，Lumina Engine 尚未注册自己的 `Renderer` 实现。单装验收因此要确认未另装地形渲染器时 `Renderer` 服务仍由 Fabric API 正常提供，并分别验证自定义方块与物品模型的 Indigo 网格能通过 Lumina Engine 捕获流程；液体、镂空/透明材质及模组自定义顶点也要检查 RT 几何、贴图和光照结果。若后续改由 Lumina Engine 实现 Renderer，必须完整满足公开 API 契约后再声明接管，不能只为满足注册检查而返回一个不参与实际网格生成的适配器。
 
 ## 区块构建回归
 
-普通绘制和 RT 场景共享区块编译结果。后台调度按可用缓冲和 `chunkBuildThreads` 控制并发。`chunkUpdateLatency` 提供原版、立即、下一帧和完全后台四档，通过 `/mcvulkanrt chunkUpdateLatency <模式>` 切换；设置保存在当前模组配置中。区块高负载与同条件性能对照待验收。
+普通绘制和 RT 场景共享区块编译结果。后台调度按可用缓冲和 `chunkBuildThreads` 控制并发。`chunkUpdateLatency` 提供原版、立即、下一帧和完全后台四档，通过 `/luminaengine chunkUpdateLatency <模式>` 切换；设置保存在当前模组配置中。区块高负载与同条件性能对照待验收。
 
 按[验收套件](acceptance-suites.md)配置原生 JVM 启动器及运行库。Python 准备脚本会创建隔离游戏目录，以 RT 关闭、仅基础帧的状态启动测试。把输出中 `descriptor=` 后的路径传给第二条命令。
 
@@ -54,15 +54,15 @@ python tools/start_acceptance_suite.py --descriptor "<准备命令输出的 laun
 
 ## 实体遮挡回归
 
-`/mcvulkanrt entityOcclusion on` 使用区块遮挡图跳过完全遮挡的实体绘制。可以在世界内热切换。将上面的 `--suite ChunkBuild` 换成 `--suite EntityOcclusion`，用同样的隔离实例验证墙后的烈焰人：关闭和开启 RT 时均检查剔除开关，RT 接管时检查光照帧交付与实体光源，拆墙后检查实体恢复绘制。通过时日志输出 `ENTITY_OCCLUSION_SMOKE_PASS`。仍需用高实体密度场景比较开关前后的帧时间。
+`/luminaengine entityOcclusion on` 使用区块遮挡图跳过完全遮挡的实体绘制。可以在世界内热切换。将上面的 `--suite ChunkBuild` 换成 `--suite EntityOcclusion`，用同样的隔离实例验证墙后的烈焰人：关闭和开启 RT 时均检查剔除开关，RT 接管时检查光照帧交付与实体光源，拆墙后检查实体恢复绘制。通过时日志输出 `ENTITY_OCCLUSION_SMOKE_PASS`。仍需用高实体密度场景比较开关前后的帧时间。
 
 ## 实体透明排序回归
 
-`/mcvulkanrt entityTranslucentSorting on` 使世界透视中的透明实体批次按四边形最近点排序，默认保留中心点排序。将上面的 `--suite ChunkBuild` 换成 `--suite EntityTranslucentSorting`。测试通过 Fabric 世界渲染事件提交两个中心点和最近点顺序相反的四边形，核对 GPU 上传前的索引。在 RT 关闭、接管成功和再次关闭时均切换排序开关，并确认接管期间仍交付光照帧。通过时日志输出 `ENTITY_TRANSLUCENT_SORTING_SMOKE_PASS`。
+`/luminaengine entityTranslucentSorting on` 使世界透视中的透明实体批次按四边形最近点排序，默认保留中心点排序。将上面的 `--suite ChunkBuild` 换成 `--suite EntityTranslucentSorting`。测试通过 Fabric 世界渲染事件提交两个中心点和最近点顺序相反的四边形，核对 GPU 上传前的索引。在 RT 关闭、接管成功和再次关闭时均切换排序开关，并确认接管期间仍交付光照帧。通过时日志输出 `ENTITY_TRANSLUCENT_SORTING_SMOKE_PASS`。
 
 ## 地形透明排序回归
 
-`/mcvulkanrt terrainTranslucentSorting on` 启用区块内的透明面排序。用分隔平面确定能分开的面的前后顺序，无法分开的面按最近点排序。区块初次编译时生成索引。相机跨方块、跨分隔平面或设置变化时，可见区块的重排任务更新原有索引。资源包光学回退也会在提交透明层时按当前相机位置计算索引。
+`/luminaengine terrainTranslucentSorting on` 启用区块内的透明面排序。用分隔平面确定能分开的面的前后顺序，无法分开的面按最近点排序。区块初次编译时生成索引。相机跨方块、跨分隔平面或设置变化时，可见区块的重排任务更新原有索引。资源包光学回退也会在提交透明层时按当前相机位置计算索引。
 
 区块编译可以沿一个分隔平面切分相交的透明面。四个顶点的光照贴图值相同才会切分，保留原三角形的纹理坐标插值。栅格缓冲同时保存原面和片段，退出增强排序时恢复原面的索引。RT 场景读取原始几何。
 
@@ -70,11 +70,11 @@ python tools/start_acceptance_suite.py --descriptor "<准备命令输出的 laun
 
 ## 地形雾裁剪回归
 
-`/mcvulkanrt fogOcclusion on` 在纯雾色背景下跳过完全被不透明雾覆盖的不透明和镂空地形批次。场景有可见天空或需要液体合成的地形深度时保留这些绘制。将上面的 `--suite ChunkBuild` 换成 `--suite TerrainFogOcclusion`。测试在失明场景切换开关，检查近处地形仍有深度、远处栅格绘制减少、裁剪像素保留雾色，以及 RT 场景继续交付光照帧。通过时日志输出 `TERRAIN_FOG_OCCLUSION_SMOKE_PASS`。
+`/luminaengine fogOcclusion on` 在纯雾色背景下跳过完全被不透明雾覆盖的不透明和镂空地形批次。场景有可见天空或需要液体合成的地形深度时保留这些绘制。将上面的 `--suite ChunkBuild` 换成 `--suite TerrainFogOcclusion`。测试在失明场景切换开关，检查近处地形仍有深度、远处栅格绘制减少、裁剪像素保留雾色，以及 RT 场景继续交付光照帧。通过时日志输出 `TERRAIN_FOG_OCCLUSION_SMOKE_PASS`。
 
 ## 区块背面剔除回归
 
-`/mcvulkanrt blockFaceCulling on` 按相机位置从不透明和镂空网格的栅格提交中裁去确定背向相机的轴对齐连续面段。每个原始绘制最多拆成两个，保留面顺序和完整的 RT 场景网格。将上面的 `--suite ChunkBuild` 换成 `--suite BlockFaceCulling`，在固定机位检查两个 RT 模式下的提交索引数、可见深度和光照帧交付。通过时日志输出 `BLOCK_FACE_CULLING_SMOKE_PASS`。分散背面的剔除覆盖率和实际帧时间仍需与基准实例对照。
+`/luminaengine blockFaceCulling on` 按相机位置从不透明和镂空网格的栅格提交中裁去确定背向相机的轴对齐连续面段。每个原始绘制最多拆成两个，保留面顺序和完整的 RT 场景网格。将上面的 `--suite ChunkBuild` 换成 `--suite BlockFaceCulling`，在固定机位检查两个 RT 模式下的提交索引数、可见深度和光照帧交付。通过时日志输出 `BLOCK_FACE_CULLING_SMOKE_PASS`。分散背面的剔除覆盖率和实际帧时间仍需与基准实例对照。
 
 ## 方块图集按需动画回归
 

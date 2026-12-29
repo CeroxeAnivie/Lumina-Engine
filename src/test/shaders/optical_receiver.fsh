@@ -1,14 +1,14 @@
 #version 330
-#moj_import <mcvulkanrt:resolve_trial.glsl>
+#moj_import <luminaengine:resolve_trial.glsl>
 uniform sampler2D ReceiverDistanceSampler;
 uniform sampler2D ReceiverMotionSampler;
 uniform sampler2D DepthSampler;
-#moj_import <mcvulkanrt:receiver_geometry.glsl>
+#moj_import <luminaengine:receiver_geometry.glsl>
 #define RASTER_PLANE_GUIDE
 layout(std140) uniform OpticalFrame { mat4 ViewFromClip; mat4 ViewRotation; mat4 ClipFromWorldVector; };
-#moj_import <mcvulkanrt:receiver_plane.glsl>
+#moj_import <luminaengine:receiver_plane.glsl>
 #ifdef CONTINUOUS_SHEET
-#moj_import <mcvulkanrt:lighting_evidence.glsl>
+#moj_import <luminaengine:lighting_evidence.glsl>
 #ifdef RECEIVER_IDENTITY
 uniform usampler2D ReceiverIdentitySampler;
 uniform sampler2D InSampler;

@@ -62,7 +62,7 @@ struct Streamline {
         pref.flags = sl::PreferenceFlags::eUseManualHooking | sl::PreferenceFlags::eUseFrameBasedResourceTagging
             | sl::PreferenceFlags::eDisableCLStateTracking | sl::PreferenceFlags::eDisableDebugText;
         pref.renderAPI = sl::RenderAPI::eD3D12;
-        pref.engineVersion = "MCVulkanRT FG probe";
+        pref.engineVersion = "Lumina Engine FG probe";
         pref.projectId = "6d3b7b82-7fbc-40fd-a772-f228c1723dc6";
         pref.logMessageCallback = log;
         check(api<PFun_slInit>("slInit")(pref, sl::kSDKVersion), "slInit");

@@ -26,7 +26,7 @@
 
 ### 相机微移：逐点复算解释了 48 个变化 texel
 
-把 320×180 texel 中心按记录的投影和 `cameraToWorld` 还原成射线，与 fixture 地面 `y=-51` 相交；日光垂直，按交点的 `floor(worldX), floor(worldZ)` 查玻璃格，外侧为无光。fixture 是 `x,z ∈ [7,10)` 的 3×3 彩玻璃，地面比相机低 11 格（[fixture](<src/gametest/java/top/ceroxe/mcvulkanrt/OpticalCausticGameTest.java#L150-L176>)）。在 A/B CSV 覆盖的 32,640 个光场 texel 内，点采样模型对亮/暗掩码逐点吻合：基线 438 个亮点，移动后 435 个，两个方向均无误判。
+把 320×180 texel 中心按记录的投影和 `cameraToWorld` 还原成射线，与 fixture 地面 `y=-51` 相交；日光垂直，按交点的 `floor(worldX), floor(worldZ)` 查玻璃格，外侧为无光。fixture 是 `x,z ∈ [7,10)` 的 3×3 彩玻璃，地面比相机低 11 格（[fixture](<src/gametest/java/top/ceroxe/luminaengine/OpticalCausticGameTest.java#L150-L176>)）。在 A/B CSV 覆盖的 32,640 个光场 texel 内，点采样模型对亮/暗掩码逐点吻合：基线 438 个亮点，移动后 435 个，两个方向均无误判。
 
 | 光场 texel | 基线地面交点 `(x,z)` | 移动后交点 `(x,z)` | 观测 |
 | --- | --- | --- | --- |
@@ -50,7 +50,7 @@
 见 [lit draw 和截图](<build/run/glass-native-rootcause-20261217/logs/latest.log#L2399-L2402>)、[zero 读回](<build/run/glass-native-rootcause-20261217/logs/latest.log#L2680-L2684>)、[zero draw 和恢复](<build/run/glass-native-rootcause-20261217/logs/latest.log#L2892-L2896>)。两张 [lit PNG](<build/run/glass-native-rootcause-20261217/screenshots/0000_optical-caustic-on.png>) / [zero PNG](<build/run/glass-native-rootcause-20261217/screenshots/0001_optical-caustic-zero-indirect.png>) 与 [receiver CSV](<build/run/glass-native-rootcause-20261217/diagnostics/optical-receiver-7864338c-f1eb-4aaf-b915-241400714f9c.csv>) 的 291,600 行 RGB 逐像素完全匹配。
 
 - **真实增亮：** 3,942/3,942 个信号像素中至少一通道增亮 ≥3 code，平均亮度差为 +14.65 code；对照 287,529/287,658（99.955%）的最大通道差 ≤3 code。光斑范围外（ROI 内但不在 `x=425..534,y=295..374`），138,816/282,800 个像素有变化，全部不超过 3 code，这部分不能归到光斑取样上。Lightmap 已确认跨帧变化，但没有数据把这些帧差逐像素唯一归到 Lightmap。
-- **超差对照：** [shader](<src/main/resources/assets/mcvulkanrt/shaders/core/terrain_shadow.fsh#L579-L615>) 在不同分辨率下用 `bilinear × receiverWeight` 加权四个 texel，再用 `smoothstep(0,.4,sum(w))/max(sum(w),1e-6)` 归一化；外围 ring 只补 direct gain，不会扩大间接光取样范围。[四 tap 读回](<build/run/glass-native-rootcause-20261217/diagnostics/optical-trace-01j-four-taps-6-1797502381857.csv>) 按屏幕坐标对齐，而不是按 CSV 行号对齐。以 `s=(x-1,y-1)/3` 为未位移的 coarse texel 坐标；在整数中心附近，需用权重所在的 x/y 侧辨别浮点 `floor` 落在中心的哪一边。以此复算，469 个中心 texel 为零的像素仍有非零的间接光输入，包括全部 129 个超差对照；把复算光量带入测试的显示公式，122/129 的最大通道误差已 ≤3 code，中位误差从 5 降到 1.26 code。
+- **超差对照：** [shader](<src/main/resources/assets/luminaengine/shaders/core/terrain_shadow.fsh#L579-L615>) 在不同分辨率下用 `bilinear × receiverWeight` 加权四个 texel，再用 `smoothstep(0,.4,sum(w))/max(sum(w),1e-6)` 归一化；外围 ring 只补 direct gain，不会扩大间接光取样范围。[四 tap 读回](<build/run/glass-native-rootcause-20261217/diagnostics/optical-trace-01j-four-taps-6-1797502381857.csv>) 按屏幕坐标对齐，而不是按 CSV 行号对齐。以 `s=(x-1,y-1)/3` 为未位移的 coarse texel 坐标；在整数中心附近，需用权重所在的 x/y 侧辨别浮点 `floor` 落在中心的哪一边。以此复算，469 个中心 texel 为零的像素仍有非零的间接光输入，包括全部 129 个超差对照；把复算光量带入测试的显示公式，122/129 的最大通道误差已 ≤3 code，中位误差从 5 降到 1.26 code。
 - **剩余色值误差：** 换成四 tap 后，信号区最大误差从 16.36 降到 6.06 code，三通道同时在 3 code 内的像素从 766 增至 1,050/3,942。原最坏点 `(485,324)` 的预测 RGB 从 `(69.64,95.10,104.64)` 改为 `(82.92,98.43,101.85)`，实测为 `(86,102,103)`。这些是跨帧近似，未重放实际光照合成的 fog、raster、gain 和 specular 状态，不能拿剩余的 6.06 code 判定产品算错了，也不能用测试 PASS 代替精确色值验收。
 
 如果后续目的是定位剩余色值差，最短路径是保存同一帧的 pre-composite raster、receiver/tap 状态和 fog，并用同一组输入分别合成 lit/zero。若目的是判断肉眼可见的边缘闪动，则应比较同一世界点随相机连续运动的最终图像，而不是比较固定屏幕 texel 索引。本轮未开展第二次采样。

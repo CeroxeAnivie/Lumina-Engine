@@ -1,11 +1,11 @@
-package top.ceroxe.mcvulkanrt.manualprofile.mixin;
+package top.ceroxe.luminaengine.manualprofile.mixin;
 
 import net.minecraft.client.Minecraft;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import top.ceroxe.mcvulkanrt.manualprofile.ManualPumpTiming;
+import top.ceroxe.luminaengine.manualprofile.ManualPumpTiming;
 
 @Mixin(Minecraft.class)
 abstract class ManualGapMixin {

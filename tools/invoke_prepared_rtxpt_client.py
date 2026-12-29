@@ -17,14 +17,14 @@ from invoke_bounded_build import full_path
 from script_support import configure_utf8
 
 MOD_PREFIX = '-Dfabric.addMods='
-VISIBLE_FLAG = '-Dmcvulkanrt.visibleAcceptance=true'
+VISIBLE_FLAG = '-Dluminaengine.visibleAcceptance=true'
 DIAGNOSTIC_OPTION = re.compile(
     r'^(-XX:StartFlightRecording(?:=|$)|-agent(?:path|lib):.*(?:profiler|jprofilerti|vtune)|'
-    r'-Dmcvulkanrt\.(?:manualAcceptanceOnly|nativeSlowFrame\w*|nativeSampleStride|componentTiming\w*|'
+    r'-Dluminaengine\.(?:manualAcceptanceOnly|nativeSlowFrame\w*|nativeSampleStride|componentTiming\w*|'
     r'frameTrace\w*|cacheAudit)(?:=|$))', re.IGNORECASE)
 INHERITED_PROFILER = re.compile(
     r'(?:^|\s|")(-XX:StartFlightRecording|-agent(?:lib|path):\S*(?:profiler|jprofilerti|vtune)|'
-    r'-Dmcvulkanrt\.(?:componentTiming|frameTrace|nativeSlowFrames|cacheAudit)=true)', re.IGNORECASE)
+    r'-Dluminaengine\.(?:componentTiming|frameTrace|nativeSlowFrames|cacheAudit)=true)', re.IGNORECASE)
 
 
 def sha256(path):
@@ -54,17 +54,17 @@ def validate_launch(launch, unprofiled_manual):
     if launch['main'].casefold() == 'net.fabricmc.devlaunchinjector.main':
         mods = matching_options(vm, MOD_PREFIX)
         if len(mods) != 1:
-            raise ValueError('Expected exactly one packaged MCVulkanRT candidate; prepare a fresh acceptance suite')
+            raise ValueError('Expected exactly one packaged Lumina Engine candidate; prepare a fresh acceptance suite')
         mod_path = full_path(mods[0], launch['directory'])
         if not mod_path.is_file():
-            raise ValueError(f'Prepared MCVulkanRT JAR is missing: {mod_path}. Prepare a fresh acceptance suite.')
+            raise ValueError(f'Prepared Lumina Engine JAR is missing: {mod_path}. Prepare a fresh acceptance suite.')
         try:
             with ZipFile(mod_path) as archive:
                 mod = json.loads(archive.read('fabric.mod.json').decode('utf-8-sig'))
-            if mod.get('id') != 'mcvulkanrt':
-                raise ValueError(f"Expected mod id mcvulkanrt, found '{mod.get('id')}'")
+            if mod.get('id') != 'luminaengine':
+                raise ValueError(f"Expected mod id luminaengine, found '{mod.get('id')}'")
         except (KeyError, BadZipFile, ValueError, OSError) as exc:
-            raise ValueError(f'Invalid prepared MCVulkanRT JAR: {mod_path}. {exc}') from exc
+            raise ValueError(f'Invalid prepared Lumina Engine JAR: {mod_path}. {exc}') from exc
         configs = matching_options(vm, '-Dfabric.dli.config=')
         if len(configs) != 1:
             raise ValueError('The prepared client needs exactly one Fabric dev-launch config')
@@ -74,7 +74,7 @@ def validate_launch(launch, unprofiled_manual):
     if unprofiled_manual:
         if VISIBLE_FLAG.casefold() not in {flag.casefold() for flag in vm}:
             raise ValueError('Manual mode requires a visible acceptance descriptor')
-        vm = [flag for flag in vm if not DIAGNOSTIC_OPTION.search(flag)] + ['-Dmcvulkanrt.manualAcceptanceOnly=true']
+        vm = [flag for flag in vm if not DIAGNOSTIC_OPTION.search(flag)] + ['-Dluminaengine.manualAcceptanceOnly=true']
     return vm, program
 
 

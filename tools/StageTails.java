@@ -47,12 +47,12 @@ final class StageTails {
             while(input.hasMoreEvents()){
                 var e=input.readEvent();
                 switch(e.getEventType().getName()){
-                    case "mcvulkanrt.StageInterval" -> {
+                    case "luminaengine.StageInterval" -> {
                         var window=new Window(e.getLong("group"),Objects.toString(e.getString("window"),"benchmark"));
                         windows.computeIfAbsent(window,k->new ArrayList<>()).add(new Frame(key(e),e.getLong("index"),
                             e.getLong("startNs"),e.getLong("endNs"),e.getFloat("yaw")+"/"+e.getFloat("pitch")));
                     }
-                    case "mcvulkanrt.Stage" -> {
+                    case "luminaengine.Stage" -> {
                         var s=new Span(e.getLong("id"),key(e),e.getString("stage"),e.getLong("startNs"),e.getLong("endNs"),
                             e.getLong("enqueuedNs"),e.getBoolean("gpuRequested"),e.getString("detail"),e.getLong("units"));
                         if(s.end<s.start)throw new IOException("Reversed stage: "+s);
@@ -63,11 +63,11 @@ final class StageTails {
                         else if(s.key.camera>0&&s.key.sequence>0)workers.computeIfAbsent(s.key,k->new ArrayList<>()).add(s);
                         else startup.add(s);
                     }
-                    case "mcvulkanrt.GlStage" -> {
+                    case "luminaengine.GlStage" -> {
                         var d=new Device(key(e),e.getString("stage"),e.getString("status"),e.getLong("gpuStart"),e.getLong("gpuEnd"));
                         if(gpu.put(e.getLong("id"),d)!=null)throw new IOException("Duplicate GL event id");
                     }
-                    case "mcvulkanrt.FrameDeliveryTiming" -> {
+                    case "luminaengine.FrameDeliveryTiming" -> {
                         if(!e.hasField("frame"))break;
                         var list=displays.computeIfAbsent(e.getLong("frame"),k->new ArrayList<>());
                         for(String field:List.of("drainNs","optionsNs","constantsNs","slotNs","inputFenceNs","glCopyNs","d3dSubmitNs","presentNs","stateNs"))
@@ -89,7 +89,7 @@ final class StageTails {
             }
             if(!frames.isEmpty())windows.put(new Window(0,"runTick-return (includes menus; not benchmark)"),frames);
         }
-        if(windows.isEmpty()||render.isEmpty())throw new IOException("No usable stage intervals; check mcvulkanrt.stageTiming and JFR events");
+        if(windows.isEmpty()||render.isEmpty())throw new IOException("No usable stage intervals; check luminaengine.stageTiming and JFR events");
         var seen=new HashSet<Long>();
         for(var t:ticks)if(t.key.sequence>0&&!seen.add(t.key.sequence))ambiguous.add(t.key.sequence);
     }

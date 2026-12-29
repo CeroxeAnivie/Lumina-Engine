@@ -10,7 +10,7 @@ def verifyPlayerArchive = tasks.register('verifyPlayerArchive') {
     group = 'verification'
     inputs.file(playerJar)
     inputs.property('rendererJars', rendererJars)
-    def generated = layout.buildDirectory.dir('generated/mcvulkanrt-shaders/main')
+    def generated = layout.buildDirectory.dir('generated/luminaengine-shaders/main')
     inputs.dir(generated)
     dependsOn tasks.named('compileDisplayShaders')
     doLast {
@@ -37,17 +37,25 @@ def verifyPlayerArchive = tasks.register('verifyPlayerArchive') {
             def metadata = jar.getEntry('fabric.mod.json')
             if (!metadata) throw new GradleException('Missing fabric.mod.json in player JAR')
             def mod = jar.getInputStream(metadata).withCloseable { new JsonSlurper().parse(it, 'UTF-8') }
+            if (mod.id != 'luminaengine' || mod.name != 'Lumina Engine' || mod.version != project.version.toString()) {
+                throw new GradleException('Unexpected Lumina Engine mod identity or version in player JAR')
+            }
+            if (mod.entrypoints?.client != ['top.ceroxe.luminaengine.LuminaEngineClient'] ||
+                    !jar.getEntry('top/ceroxe/luminaengine/LuminaEngineClient.class') ||
+                    mod.mixins != ['luminaengine.mixins.json'] || !jar.getEntry('luminaengine.mixins.json')) {
+                throw new GradleException('Missing Lumina Engine client entrypoint or mixin configuration')
+            }
             if (!mod.icon || !jar.getEntry(mod.icon)) throw new GradleException("Missing player icon: ${mod.icon}")
             for (String path : ['META-INF/LICENSES/Pane-MIT.txt', 'META-INF/LICENSES/Pane-origin.txt',
-                    'assets/mcvulkanrt/ui/screens/graphics.pml', 'assets/mcvulkanrt/ui/styles/theme.pss',
-                    'top/ceroxe/mcvulkanrt/ui/visual/McvSettingsView.class',
-                    'top/ceroxe/mcvulkanrt/internal/ui/pane/markup/Pml.class']) {
+                    'assets/luminaengine/ui/screens/graphics.pml', 'assets/luminaengine/ui/styles/theme.pss',
+                    'top/ceroxe/luminaengine/ui/visual/LuminaSettingsView.class',
+                    'top/ceroxe/luminaengine/internal/ui/pane/markup/Pml.class']) {
                 if (!jar.getEntry(path)?.size) throw new GradleException("Missing private graphics UI resource: ${path}")
             }
             if (jar.entries().any { it.name.startsWith('net/ethrocky/pane/') || it.name.startsWith('META-INF/jars/pane-') }) {
                 throw new GradleException('The graphics menu must not install a second mod or global overlay')
             }
-            def binaries = fileTree(generated).matching { include 'assets/mcvulkanrt/shaders/precompiled/**/*.spv' }
+            def binaries = fileTree(generated).matching { include 'assets/luminaengine/shaders/precompiled/**/*.spv' }
             if (binaries.empty) throw new GradleException('No compiled display shaders')
             binaries.visit { item ->
                 if (!item.directory) {

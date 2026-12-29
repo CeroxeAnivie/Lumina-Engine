@@ -1,4 +1,4 @@
-package top.ceroxe.mcvulkanrt.manualprofile.mixin;
+package top.ceroxe.luminaengine.manualprofile.mixin;
 
 import com.mojang.blaze3d.platform.MonitorManager;
 import com.mojang.blaze3d.platform.TextInputManager;
@@ -10,8 +10,8 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import top.ceroxe.mcvulkanrt.manualprofile.ManualPumpTiming;
-import static top.ceroxe.mcvulkanrt.manualprofile.ManualPumpTiming.Family.WINDOW;
+import top.ceroxe.luminaengine.manualprofile.ManualPumpTiming;
+import static top.ceroxe.luminaengine.manualprofile.ManualPumpTiming.Family.WINDOW;
 
 @Mixin(RenderSystem.class)
 abstract class ManualGlfwPollMixin {

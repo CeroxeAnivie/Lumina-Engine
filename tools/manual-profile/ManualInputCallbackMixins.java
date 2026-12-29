@@ -1,4 +1,4 @@
-package top.ceroxe.mcvulkanrt.manualprofile.mixin;
+package top.ceroxe.luminaengine.manualprofile.mixin;
 
 import net.minecraft.client.KeyboardHandler;
 import net.minecraft.client.MouseHandler;
@@ -7,10 +7,10 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyArgs;
 import org.spongepowered.asm.mixin.injection.invoke.arg.Args;
-import top.ceroxe.mcvulkanrt.manualprofile.ManualRecording;
-import top.ceroxe.mcvulkanrt.manualprofile.ManualPumpTiming;
-import static top.ceroxe.mcvulkanrt.manualprofile.ManualPumpTiming.Family.KEYBOARD;
-import static top.ceroxe.mcvulkanrt.manualprofile.ManualPumpTiming.Family.MOUSE;
+import top.ceroxe.luminaengine.manualprofile.ManualRecording;
+import top.ceroxe.luminaengine.manualprofile.ManualPumpTiming;
+import static top.ceroxe.luminaengine.manualprofile.ManualPumpTiming.Family.KEYBOARD;
+import static top.ceroxe.luminaengine.manualprofile.ManualPumpTiming.Family.MOUSE;
 
 // Wrap the registered delegates once. This includes decoding and synchronous
 // execute() work but leaves queued work to runAllTasks in the tick timeline.

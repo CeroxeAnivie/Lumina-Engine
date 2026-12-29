@@ -217,7 +217,7 @@ class ReviewTest(unittest.TestCase):
                 meta.update(mode="timing", diagnostic=False, trial=("base", "signals")[arm],
                             artifact_id="ab"[arm] * 64, native="e" * 64, input_id="fixed-scene",
                              coveredUntil=t + 6, vtuneExit=0, reviewComplete=True,
-                            probe={"mcvulkanrt.Stage": 1, "mcvulkanrt.GlStage": 1, "jdk.ExecutionSample": 1})
+                            probe={"luminaengine.Stage": 1, "luminaengine.GlStage": 1, "jdk.ExecutionSample": 1})
                 meta["start"] += f" ms={t * 1000 + 1000}"
                 meta["end"] += f" ms={t * 1000 + 1000 + wall * 100} sections=100:100 pos=0,0,0 rot=0,0"
                 path.write_text(json.dumps(meta), encoding="utf8")

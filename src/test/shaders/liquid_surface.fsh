@@ -1,5 +1,5 @@
 #version 330
-#moj_import <mcvulkanrt:display_color.glsl>
+#moj_import <luminaengine:display_color.glsl>
 uniform sampler2D DepthSampler;
 uniform sampler2D LiquidVisibilitySampler;
 uniform sampler2D ParticleDepthSampler;

@@ -1,6 +1,6 @@
-package top.ceroxe.mcvulkanrt.bridge;
+package top.ceroxe.luminaengine.bridge;
 
-import top.ceroxe.mcvulkanrt.diagnostics.ComponentTiming;
+import top.ceroxe.luminaengine.diagnostics.ComponentTiming;
 
 /** Exercises the real event on a non-graphics JFR recording. */
 public final class FrameDeliveryJfrFixture {
@@ -11,7 +11,7 @@ public final class FrameDeliveryJfrFixture {
     }
 
     public static void enable() {
-        System.setProperty("mcvulkanrt.componentTiming", "true");
+        System.setProperty("luminaengine.componentTiming", "true");
         ComponentTiming.nameWindow("manual-fixture");
     }
 }

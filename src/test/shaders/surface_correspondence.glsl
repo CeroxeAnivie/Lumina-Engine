@@ -7,7 +7,7 @@ struct SurfaceDescriptor {
     vec4 material;
     float coverage;
 };
-#moj_import <mcvulkanrt:lighting_evidence.glsl>
+#moj_import <luminaengine:lighting_evidence.glsl>
 vec2 gridPosition(vec2 ndc,ivec2 grid){return lightingNdcToGridPosition(ndc,grid);}
 bool inside(ivec2 p,ivec2 extent){return all(greaterThanEqual(p,ivec2(0)))&&all(lessThan(p,extent));}
 bool finite4(vec4 v){return !any(isnan(v))&&!any(isinf(v));}

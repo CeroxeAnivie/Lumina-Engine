@@ -40,13 +40,13 @@ GameTest 最终失败于 screenshot A/B 的接收端像素公式断言：3942 �
 2. fog RGB 从 `(0.46207705,0.6307572,1.0)` 变为 `(0.462077,0.63075715,0.9999999)`，其余 fog 参数基本一致。
 3. host response 从 SHA-256 `a512dd3f…` 变为 `3f453f80…`，768 个值中 207 个分量变化。`OPTICAL_INPUT_DIFF_SUMMARY` 报告 3 个 changed fields；移动差异行位于第 3109–3112 行。
 
-host response 是应用侧由 `MinecraftLighting.capture(LightmapRenderState)` 编码并作为 native publication 输入的 16×16 RGB8 lightmap 表；`NativeLightmapResponse` 的表值取决于 resolved `LightmapRenderState.Parameters`，其中包括 blockFactor 等系数。相关实现见 [MinecraftLighting.java](src/main/java/top/ceroxe/mcvulkanrt/bridge/MinecraftLighting.java) 与 [NativeLightmapResponse.java](src/main/java/top/ceroxe/mcvulkanrt/lighting/NativeLightmapResponse.java)。本次移动样本同一帧的 source 诊断显示 `blockFactor=1.3812298`（日志第 3030 行）。基线捕获后的 source 行显示 `blockFactor=1.3677227`（第 1308 行）。这证明编码后的 host response 不是恒定输入，但因记录时序及应用层没有针对 LightmapRenderState 所有字段逐字段与输出 texel 影响做隔离，本报告不进一步断定它独自造成了 48 个变化。
+host response 是应用侧由 `MinecraftLighting.capture(LightmapRenderState)` 编码并作为 native publication 输入的 16×16 RGB8 lightmap 表；`NativeLightmapResponse` 的表值取决于 resolved `LightmapRenderState.Parameters`，其中包括 blockFactor 等系数。相关实现见 [MinecraftLighting.java](src/main/java/top/ceroxe/luminaengine/bridge/MinecraftLighting.java) 与 [NativeLightmapResponse.java](src/main/java/top/ceroxe/luminaengine/lighting/NativeLightmapResponse.java)。本次移动样本同一帧的 source 诊断显示 `blockFactor=1.3812298`（日志第 3030 行）。基线捕获后的 source 行显示 `blockFactor=1.3677227`（第 1308 行）。这证明编码后的 host response 不是恒定输入，但因记录时序及应用层没有针对 LightmapRenderState 所有字段逐字段与输出 texel 影响做隔离，本报告不进一步断定它独自造成了 48 个变化。
 
 复位时相机回到原位置，field 和 receiver 精确回到基线；但是复位 host response hash 为 `3fcda502…`，相对基线 360/768 分量不同（第 4165 行），说明同一 output 不要求 host response 字节完全等同，也说明本轮数据不支持“host response 改变必然导致该光学区域变化”的简单因果说法。复位统计还显示输入 invariant signature 与基线不同；主要可见差异包括 fog 和 response。光学场的精确复位是很强的可重复性证据，但不等于单因素因果隔离。
 
 ## 接收端 A/B 断言
 
-`verify()` 比较原始画面与将 indirect sampler 替换成零纹理后的截图，并按 `decode(off) + radiance * material * material` 计算预期，再以 3 个 8-bit code 值容差匹配；门槛要求匹配至少 90% 信号像素、亮化像素至少 64、且 control 区稳定至少 95%。实现见 [OpticalCausticGameTest.java](src/gametest/java/top/ceroxe/mcvulkanrt/OpticalCausticGameTest.java) 第 360–402 行。
+`verify()` 比较原始画面与将 indirect sampler 替换成零纹理后的截图，并按 `decode(off) + radiance * material * material` 计算预期，再以 3 个 8-bit code 值容差匹配；门槛要求匹配至少 90% 信号像素、亮化像素至少 64、且 control 区稳定至少 95%。实现见 [OpticalCausticGameTest.java](src/gametest/java/top/ceroxe/luminaengine/OpticalCausticGameTest.java) 第 360–402 行。
 
 本次结果：`signalPixels=3942`、`matched=766`、`brighter=766`、`controlPixels=287658`、`unchanged=234904`。匹配比例仅约 19.4%，unchanged/control 约 81.7%，因此匹配门槛和 control 稳定门槛都失败。A/B 图片位于本次目录 `build/run/clientGameTest/screenshots/0000_optical-caustic-on.png` 和 `0001_optical-caustic-zero-indirect.png`。移动前后摄像机读回的间接场差异属于另一项测试采样；A/B 验收本身失败只能说明截图差分与上述逐点模型/阈值不一致。日志不足以区分是 receiver 材质取样方向、屏幕重建/覆盖权重、截图之间的非光学画面变化，还是预期公式不适用于当前组合；不能据此宣称 native dielectric 或阴影阶段有错。
 

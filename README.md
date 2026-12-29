@@ -1,6 +1,6 @@
-<img src="src/main/resources/assets/mcvulkanrt/icon.png" alt="" align="right" width="104">
+<img src="src/main/resources/assets/luminaengine/icon.png" alt="" align="right" width="104">
 
-# MCVulkanRT
+# Lumina Engine
 
 > 给 Minecraft 的 Fabric 客户端加上硬件光线追踪光照。原版 OpenGL 绘制照常进行，阴影、反射以及玻璃和水的透射由 D3D12 / DXR 计算，再合成回游戏画面。
 
@@ -10,13 +10,13 @@
 
 ## 一帧如何交付
 
-MCVulkanRT 不替换 Minecraft 的渲染窗口。它通过 [RTRendererAPI](https://github.com/CeroxeAnivie/RTRendererAPI) 的独立光照接口提交场景、拿回光照结果，再由游戏自己的着色器合成进画面。游戏和光追后端必须运行在同一块 NVIDIA RTX 显卡上，因为两边直接共享 GPU 资源。
+Lumina Engine 不替换 Minecraft 的渲染窗口。它通过 [RTRendererAPI](https://github.com/CeroxeAnivie/RTRendererAPI) 的独立光照接口提交场景、拿回光照结果，再由游戏自己的着色器合成进画面。游戏和光追后端必须运行在同一块 NVIDIA RTX 显卡上，因为两边直接共享 GPU 资源。
 
 | 阶段 | 这一步做什么 | 从这里读起 |
 | --- | --- | --- |
-| 捕获场景 | 游戏照常绘制地形、实体和粒子，模组在旁路记下区块网格、相机和光源的变化。 | [Mixin 接入点](src/main/resources/mcvulkanrt.mixins.json)、[TerrainBridge](src/main/java/top/ceroxe/mcvulkanrt/bridge/TerrainBridge.java) |
-| 提交光照 | 把场景变化交给原生会话，由它向光追后端提交一帧，并接收返回的光照结果。 | [NativeLightingDriver](src/main/java/top/ceroxe/mcvulkanrt/renderer/NativeLightingDriver.java) |
-| 交接与合成 | OpenGL 侧导入共享纹理和 GPU fence，等 GPU 完成后复制光照平面，再由显示着色器合成。 | [LightingFrameCopy](src/main/java/top/ceroxe/mcvulkanrt/bridge/LightingFrameCopy.java)、[显示着色器](src/main/resources/assets/mcvulkanrt/shaders/core) |
+| 捕获场景 | 游戏照常绘制地形、实体和粒子，模组在旁路记下区块网格、相机和光源的变化。 | [Mixin 接入点](src/main/resources/luminaengine.mixins.json)、[TerrainBridge](src/main/java/top/ceroxe/luminaengine/bridge/TerrainBridge.java) |
+| 提交光照 | 把场景变化交给原生会话，由它向光追后端提交一帧，并接收返回的光照结果。 | [NativeLightingDriver](src/main/java/top/ceroxe/luminaengine/renderer/NativeLightingDriver.java) |
+| 交接与合成 | OpenGL 侧导入共享纹理和 GPU fence，等 GPU 完成后复制光照平面，再由显示着色器合成。 | [LightingFrameCopy](src/main/java/top/ceroxe/luminaengine/bridge/LightingFrameCopy.java)、[显示着色器](src/main/resources/assets/luminaengine/shaders/core) |
 | 帧生成 | 可选。交付桥把合成结果交给 Streamline 插帧；不可用时退回 Minecraft 自己的呈现。 | [FrameDeliveryProbe.cpp](tools/FrameDeliveryProbe.cpp) |
 
 ## 从源码构建
@@ -46,7 +46,7 @@ MCVulkanRT 不替换 Minecraft 的渲染窗口。它通过 [RTRendererAPI](https
 
 ## 开发参考
 
-- [游戏内渲染设置与摄影](docs/render-settings.md)：视频设置里的选项、`/mcvulkanrt` 命令和拍照参数。
+- [游戏内渲染设置与摄影](docs/render-settings.md)：视频设置里的选项、`/luminaengine` 命令和拍照参数。
 - [LabPBR 资源包](docs/lab-pbr.md)：法线、高度、材质参数、发光与动画的贴图约定。
 - [透光材质资源包](docs/optical-resource-pack-profiles.md)：资源包如何声明玻璃、冰和水的折射与吸收。
 - [逐项关闭效果与阶段计时](docs/developer-debugging.md)：启动参数、采样倍率和各阶段的 CPU 耗时。

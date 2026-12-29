@@ -1,7 +1,7 @@
 // Current-frame secondary fill has a bottom-up raster lattice. Its producer
 // snapped the sampling ray to a full-resolution pixel, not the cell centre.
 #define RASTER_FILL
-#moj_import <mcvulkanrt:surface_correspondence.glsl>
+#moj_import <luminaengine:surface_correspondence.glsl>
 #undef RASTER_FILL
 vec3 receiverFill(ivec2 pixel,vec4 packet,mat4 worldFromClip){
     ivec2 screen=textureSize(DepthSampler,0),grid=textureSize(InSampler,0);

@@ -1,20 +1,20 @@
 {
   "schemaVersion": 1,
-  "id": "mcvulkanrt",
+  "id": "luminaengine",
   "version": "${version}",
-  "name": "MCVulkanRT",
+  "name": "Lumina Engine",
   "description": "Ray-traced lighting and shadows, light through water and stained glass, and in-game camera controls. Open Options → Video Settings. Requires Windows x64 and an NVIDIA RTX GPU.",
   "authors": ["Ceroxe"],
-  "icon": "assets/mcvulkanrt/icon.png",
+  "icon": "assets/luminaengine/icon.png",
   "contact": {
-    "homepage": "https://github.com/CeroxeAnivie/MCVulkanRT/blob/master/docs/render-settings.md",
-    "sources": "https://github.com/CeroxeAnivie/MCVulkanRT",
-    "issues": "https://github.com/CeroxeAnivie/MCVulkanRT/issues"
+    "homepage": "https://github.com/CeroxeAnivie/Lumina-Engine/blob/master/docs/render-settings.md",
+    "sources": "https://github.com/CeroxeAnivie/Lumina-Engine",
+    "issues": "https://github.com/CeroxeAnivie/Lumina-Engine/issues"
   },
   "environment": "client",
   "license": "LicenseRef-MCVulkanRT-MC-1.0",
-  "entrypoints": { "client": ["top.ceroxe.mcvulkanrt.MCVulkanRTClient"] },
-  "mixins": ["mcvulkanrt.mixins.json"],
+  "entrypoints": { "client": ["top.ceroxe.luminaengine.LuminaEngineClient"] },
+  "mixins": ["luminaengine.mixins.json"],
   "jars": [{ "file": "META-INF/jars/renderer-rtxpt-adapter-${rendererVersion}.jar" }],
   "depends": {
     "fabricloader": ">=${loaderVersion}",

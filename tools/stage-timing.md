@@ -13,7 +13,7 @@ java tools/StageTails.java capture.jfr report native.csv
 
 ## 诊断开关（均不自行启动录制）
 
-- `-Dmcvulkanrt.stageTiming=true`：现有 JFR 录制中启用 `mcvulkanrt.Stage`、`mcvulkanrt.StageInterval`、`mcvulkanrt.FrameDeliveryTiming`，保留零阈值。使用原有 benchmark 窗口名时同时启用 `-Dmcvulkanrt.componentTiming=true`。不依赖旧的长帧过滤。
-- 另加 `-Dmcvulkanrt.stageGlTiming=true`：启用 `mcvulkanrt.GlStage`，查询池上限 256 对，结果可用后才读，不追加等待或 flush。只开 CPU 时不插 GL 时间戳。
-- 原生适配层另需 `-Dmcvulkanrt.nativeGpuTiming=true`，环境变量 `RTR_RTXPT_GPU_PROFILE` 指向本次独立 CSV，`RTR_RTXPT_GPU_TIMING=1`、`RTR_RTXPT_GPU_STAGE_TIMING=1`、`RTR_RTXPT_GPU_PROFILE_STRIDE=1`。保留原有有界异步导出，不扩大查询池。只用同一次运行的文件，避免把不同会话重复序号拼在一起。
+- `-Dluminaengine.stageTiming=true`：现有 JFR 录制中启用 `luminaengine.Stage`、`luminaengine.StageInterval`、`luminaengine.FrameDeliveryTiming`，保留零阈值。使用原有 benchmark 窗口名时同时启用 `-Dluminaengine.componentTiming=true`。不依赖旧的长帧过滤。
+- 另加 `-Dluminaengine.stageGlTiming=true`：启用 `luminaengine.GlStage`，查询池上限 256 对，结果可用后才读，不追加等待或 flush。只开 CPU 时不插 GL 时间戳。
+- 原生适配层另需 `-Dluminaengine.nativeGpuTiming=true`，环境变量 `RTR_RTXPT_GPU_PROFILE` 指向本次独立 CSV，`RTR_RTXPT_GPU_TIMING=1`、`RTR_RTXPT_GPU_STAGE_TIMING=1`、`RTR_RTXPT_GPU_PROFILE_STRIDE=1`。保留原有有界异步导出，不扩大查询池。只用同一次运行的文件，避免把不同会话重复序号拼在一起。
 - 详细计时本身有成本；用于定位，关闭后再比较正式帧时间。
