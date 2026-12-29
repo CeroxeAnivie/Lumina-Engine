@@ -286,6 +286,41 @@ def analyze_patch(a, bank, grid, view, s, out, totals, np):
     require(n>0,'missing patch bank')
 
 
+def packet_work(counts, grid, view):
+    """Check closure per frame, before combining counts across scene revisions."""
+    if not any(('WorldShading','waveAttempts') in c for c in counts.values()):
+        return None  # Original v2 captures lack these counters; do not report zeros.
+    totals=Counter()
+    for seq,c in counts.items():
+        def value(stage,key):
+            require((stage,key) in c and c[stage,key]>=0, f'{seq}: missing or invalid {stage}.{key}')
+            totals[stage+'.'+key]+=c[stage,key]
+            return c[stage,key]
+        display='WorldShading'
+        for stage in ([display] if grid==view else [display,'WorldLighting']):
+            attempts,accepted,fallback,leaves=[value(stage,k) for k in
+                ('waveAttempts','waveAccepted','waveFallback','waveLeaves')]
+            require(accepted+fallback==attempts and leaves<=12*accepted, f'{seq}: incomplete candidate search')
+        emit,culled,empty,skipped,resolve,reconstruct=[value(display,'directional.'+k) for k in
+            ('emit','emissionRejected','empty','emptyReceiverRejected','resolve','reconstruct')]
+        require(culled<=emit and skipped<=empty<=resolve and skipped+reconstruct==resolve,
+                f'{seq}: directional work does not close')
+        reads,centres,primary,secondary,edges=[value(display,k) for k in
+            ('secondaryReads','secondaryCenters','primaryGroupHits','secondaryGroupHits','crossEdgeHits')]
+        require(edges<=primary and centres+secondary<=reads and primary+secondary<=c[display,'sharedRead'],
+                f'{seq}: invalid component consumption')
+        if grid==view:
+            require(reads==primary==secondary==0, f'{seq}: unexpected full-resolution bank access')
+        else:
+            scanned,joined,candidates,main,extra=[value('WorldLighting',k) for k in
+                ('groupScans','joinedCells','secondCandidates','partialPrimary','partialSecondary')]
+            require(main<=scanned<=math.prod(grid) and joined+candidates<=scanned and
+                    centres<=extra<=candidates and primary<=15*main and secondary<=15*extra,
+                    f'{seq}: invalid connected component counts')
+    return dict(frames=len(counts),meanPerFrame={k:v/len(counts) for k,v in sorted(totals.items())},
+                note='Wave counts refer to lists, not pixels. Work avoided is not elapsed time saved.')
+
+
 def tiles(d,m):
     import numpy as np
     require(m['auditVersion']==2 and not m.get('costTrial'),'expected isolated audit v2')
@@ -296,6 +331,7 @@ def tiles(d,m):
         s=int(r['sequence']);revisions[s]=int(r['revision']);counts[s][r['pass'],r['key']]=int(r['count'])
     seqs={s:(revisions[s],PATCH_BYTES+(4*math.prod(view) if i%64==0 else 0)) for i,s in enumerate(sorted(revisions)) if i%8==0}
     require(seqs and len(revisions)==summary['frames'],'missing counts')
+    work=packet_work(counts,grid,view)
     totals=[Counter(),Counter()];maps={}
     for s,c in counts.items():
         if grid!=view:
@@ -309,7 +345,7 @@ def tiles(d,m):
             if len(data)>PATCH_BYTES:
                 maps[s]=route_image(d,s,data,view,np)
     require(maps,'no full route map')
-    write(d/'neighborhood-summary.json',dict(display=totals[0],grid=totals[1] if grid!=view else None,maps=maps,
+    write(d/'neighborhood-summary.json',dict(display=totals[0],grid=totals[1] if grid!=view else None,maps=maps,packetWork=work,
           legend='dark background, red recompute, purple layers, yellow instance, orange primitive, brown unsupported, pink radius, blue center, green support',
           limits='Sampled neighborhoods; sets exclude truncated and multi-layer rows. A shared edge, overlap or RGB maximum alone does not prove safe reuse. Route maps record last layer; counters cover all.'))
 
