@@ -57,7 +57,17 @@ class RetainedTerrainSceneTest {
             assertTrue(atlas.publish(transaction));
             assertTrue(scene.synchronize(terrain,atlas,transaction));
             var update=transaction.build().upserts();
-            var material=update.materials().getFirst();var texture=update.textures().getFirst();
+            var material=update.materials().stream().filter(m->m.id()==tile.transmissiveMaterialId()).findFirst().orElseThrow();
+            var texture=update.textures().stream().filter(t->t.id()==material.baseColorTextureId()).findFirst().orElseThrow();
+            // A separate camera row retains the original alpha, never the shadow tint.
+            var camera=update.instances().stream().filter(i->i.visibilityMask()==16).findFirst().orElseThrow();
+            assertFalse(camera.castsShadow());
+            var mesh=update.meshes().stream().filter(m->m.id()==camera.meshAssetId()).findFirst().orElseThrow();
+            long cameraMaterial=mesh.triangleMaterialIds().get(0);
+            assertNotEquals(material.id(),cameraMaterial);
+            var display=update.materials().stream().filter(m->m.id()==cameraMaterial).findFirst().orElseThrow();
+            var original=update.textures().stream().filter(t->t.id()==display.baseColorTextureId()).findFirst().orElseThrow();
+            byte[] originalRgba=new byte[4];original.rgba8().get(originalRgba);assertArrayEquals(rgba,originalRgba);
             assertEquals(2,update.instances().getFirst().visibilityMask());
             assertEquals(18,scene.attributes().getFirst().roles());
             assertEquals(tile.transmissiveMaterialId(),material.id());

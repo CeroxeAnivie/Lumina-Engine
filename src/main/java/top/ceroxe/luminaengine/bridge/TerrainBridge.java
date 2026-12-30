@@ -6,6 +6,8 @@ import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
+import net.minecraft.client.renderer.chunk.CompiledSectionMesh;
+import top.ceroxe.luminaengine.terrain.TerrainTranslucency;
 import net.minecraft.client.renderer.chunk.SectionMesh;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import org.joml.Matrix4f;
@@ -32,6 +34,8 @@ public final class TerrainBridge {
     private static boolean worldDrawsComplete;
     private static float[] worldFogColor;
     private static boolean opaqueReached;
+    private static boolean mainPassEntered;
+    private static String admissionFailure;
     private static boolean tookOver;
     private static int missedStreak;
     private static long missedAfterTakeover;
@@ -48,7 +52,7 @@ public final class TerrainBridge {
     }
     /** Number of unlit world frames after an initial take-over, excluding normal startup. */
     public static long missedAfterTakeover(){return missedAfterTakeover;}
-    public static void beginWorld(){worldPresented=false;opaqueReached=false;worldFogColor=null;}
+    public static void beginWorld(){worldPresented=false;opaqueReached=false;mainPassEntered=false;admissionFailure=null;worldFogColor=null;}
     public static void worldFogColor(Vector4fc color){
         worldFogColor=new float[]{linearUnit(color.x()),linearUnit(color.y()),linearUnit(color.z()),color.w()};
     }
@@ -156,15 +160,24 @@ public final class TerrainBridge {
             net.minecraft.core.BlockPos origin,float visibility,boolean display) {
         boolean primary=layer==ChunkSectionLayer.SOLID||layer==ChunkSectionLayer.CUTOUT;
         if(!(mesh instanceof CompiledTerrain terrain)||!terrain.luminaengine$complete()){
+            if(admissionFailure==null)admissionFailure="snapshot missing: "+layer+" at "+origin+" mesh="+mesh.getClass().getName();
             if(display)worldDrawsComplete=false;if(primary)complete=false;return;
         }
         var cpuMesh=terrain.luminaengine$mesh(layer);
-        if(cpuMesh==null||cpuMesh.displayIndexCount()!=draw.indexCount()){
+        int captured=cpuMesh==null?-1:cpuMesh.displayIndexCount();
+        if(captured!=draw.indexCount()&&!matchesTranslucentSplit(mesh,layer,draw,captured)){
+            if(admissionFailure==null)admissionFailure="index mismatch: "+layer+" at "+origin+" captured="+captured+" draw="+draw.indexCount();
             if(display)worldDrawsComplete=false;if(primary)complete=false;return;
         }
         var section=cpuMesh.section(origin.getX(),origin.getY(),origin.getZ(),visibility);
         if(display)worldDraws.add(section);
         if(visibility!=1f)selected.add(section);
+    }
+    private static boolean matchesTranslucentSplit(SectionMesh mesh,ChunkSectionLayer layer,SectionMesh.SectionDraw draw,int captured){
+        if(layer!=ChunkSectionLayer.TRANSLUCENT||captured<=0||!draw.hasCustomIndexBuffer()
+                ||!(mesh instanceof CompiledSectionMesh compiled)||compiled.getSectionDraw(layer)!=draw)return false;
+        var layout=TerrainTranslucency.of(compiled.getTransparencyState());
+        return layout!=null&&layout.matchesSplitDraw(captured,draw.indexCount());
     }
     public static void endSelection() {
         try(var span=StageTiming.render("selection.residentFrame")){
@@ -191,6 +204,7 @@ public final class TerrainBridge {
     }
     /** Called at the vanilla main pass entry, after sky, before any world geometry or depth copies. */
     public static boolean tryNativeWorld(){
+        mainPassEntered=true;
         if(resourceReloading||sink==null||frame==null||!frame.complete()||camera==null||!worldDrawsComplete)return false;
         opaqueReached=true;
         try{
@@ -208,8 +222,9 @@ public final class TerrainBridge {
         }else if(tookOver){
             if(RenderStatus.current().mode()==RenderStatus.Mode.ACTIVE)RenderStatus.waiting("本帧 RT 未接管");
             missedAfterTakeover++;
-            if(missedStreak++==0) LuminaEngineClient.LOG.warn("RT_WORLD_FRAME_UNLIT: cameraSequence={}, opaqueReached={}, reason={}",
-                    projectionSequence,opaqueReached,RenderStatus.current().detail());
+            if(missedStreak++==0) LuminaEngineClient.LOG.warn("RT_WORLD_FRAME_UNLIT: cameraSequence={}, opaqueReached={}, reason={}, mainPass={}, reload={}, sink={}, frame={}, complete={}, camera={}, draws={}, admission={}",
+                    projectionSequence,opaqueReached,RenderStatus.current().detail(),mainPassEntered,resourceReloading,sink!=null,
+                    frame!=null,frame!=null&&frame.complete(),camera!=null,worldDrawsComplete,admissionFailure);
         }
     }
     private static void stopFailedSink(String phase,Throwable failure) {

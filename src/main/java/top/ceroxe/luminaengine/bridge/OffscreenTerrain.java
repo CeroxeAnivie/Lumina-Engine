@@ -224,6 +224,7 @@ public final class OffscreenTerrain {
         var sourceNodes=sourceChanges.take(tracker);
         if(sourceNodes!=null)for(var iterator=sourceNodes.iterator();iterator.hasNext();){
             long changedNode=iterator.nextLong();
+            SectionIrradiance.invalidate(SectionPos.x(changedNode),SectionPos.y(changedNode),SectionPos.z(changedNode));
             var entry=nodes.get(changedNode);
             if(entry!=null){wake(entry);}
             changedColumns.add(column(changedNode));

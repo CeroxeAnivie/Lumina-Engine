@@ -13,6 +13,7 @@ import com.mojang.blaze3d.textures.*;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Optional;
+import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.resources.Identifier;
@@ -24,15 +25,19 @@ import org.joml.Matrix4fc;
 import org.joml.Vector4f;
 import top.ceroxe.luminaengine.RenderSettings;
 
-/** Host photographic post only, after a successful native world handoff. */
+/** Presentation effects consume only the final native world and its depth. */
 public final class WorldAtmosphere {
+    private static final Identifier WEATHER = id("textures/environment/weather.png");
+    private static final RenderPipeline SKY = pipeline("cloud_layer", null, "NativeSampler");
+    private static final RenderPipeline AIR = pipeline("cloud_resolve", BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA,
+            "InSampler", "NativeSampler", "DepthSampler");
     private static final RenderPipeline HIGHLIGHTS = pipeline("highlight_filter", null, "NativeSampler");
     private static final RenderPipeline SPREAD = pipeline("highlight_resolve", null, "InSampler", "DepthSampler", "NativeSampler");
     private static final RenderPipeline LENS = pipeline("highlight_add", BlendFunction.ADDITIVE, "InSampler");
     private static final RenderPipeline PRINT = pipeline("print_resolve", null, "InSampler", "SceneSampler");
     private static final RenderPipeline FINISH = pipeline("image_finish", null, "InSampler");
     private static final SmallTarget finishedWorld = new SmallTarget("image finish source",1);
-    private static final SmallTarget clouds = new SmallTarget("empty sky mask", 4),
+    private static final SmallTarget clouds = new SmallTarget("cloud radiance", 4),
             highlights = new SmallTarget("world highlights", 8), glow = new SmallTarget("lens glow", 8);
     private static final ByteBuffer data = ByteBuffer.allocateDirect(192).order(ByteOrder.nativeOrder());
     private static final Matrix4f clip = new Matrix4f();
@@ -63,7 +68,7 @@ public final class WorldAtmosphere {
         }
     }
 
-    static boolean airView() {
+    public static boolean airView() {
         if (!eligible) return false;
         var mc = Minecraft.getInstance();
         var level = mc.gameRenderer.gameRenderState().levelRenderState;
@@ -71,19 +76,32 @@ public final class WorldAtmosphere {
         return mc.level != null && level.skyRenderState.skybox == DimensionType.Skybox.OVERWORLD && !camera.entityRenderState.doesMobEffectBlockSky
                 && (camera.fogType == FogType.ATMOSPHERIC || camera.fogType == FogType.NONE) && !LiquidMedia.submerged();
     }
+    public static boolean replacesClouds(){return TerrainBridge.nativeWorldPresented() && uniform!=null;}
     static void prepareNativePost(Matrix4fc projection){
-        // Native has already shaded/fogged the world. Retain the photographic
-        // post chain, but leave sky/cloud/weather compatibility to the host.
+        // The distance fog is already part of native shading. The atmospheric
+        // veil, sky and lens share one exposure frame and one cloud slab.
         if(projection==null||!airView())return;
-        var mc=Minecraft.getInstance();var level=mc.gameRenderer.gameRenderState().levelRenderState;
+        var mc=Minecraft.getInstance();var game=mc.gameRenderer.gameRenderState();var level=game.levelRenderState;
         var target=mc.gameRenderer.mainRenderTarget();
-        if(target.getColorTexture().getFormat()!=GpuFormat.RGBA8_UNORM)return;
-        writeFrame(projection,level,false,AtmosphericMedium.skyAccess(mc.level,level.cameraRenderState.pos,skyCell),
+        if(target.getDepthTextureView()==null||target.getColorTexture().getFormat()!=GpuFormat.RGBA8_UNORM)return;
+        writeFrame(projection,level,game.optionsRenderState.cloudStatus!=CloudStatus.OFF,AtmosphericMedium.skyAccess(mc.level,level.cameraRenderState.pos,skyCell),
                 mc.getDeltaTracker().getGameTimeDeltaPartialTick(false));
         var enc=RenderSystem.getDevice().createCommandEncoder();
         uniform=enc.transientMemory().uploadGpu(data,256,GpuBuffer.USAGE_UNIFORM);
         clouds.ensure(target);
-        enc.clearColorTexture(clouds.texture,new Vector4f());
+        var cache=RenderSystem.getSamplerCache();
+        var weather=mc.getTextureManager().getTexture(WEATHER).getTextureView();
+        try(var pass=enc.createRenderPass(()->"Lumina Engine cloud layer",clouds.view,Optional.empty())){
+            pass.setPipeline(SKY);pass.setUniform("AtmosphereFrame",uniform);
+            pass.bindTexture("NativeSampler",weather,cache.getRepeat(FilterMode.LINEAR));pass.draw(3,1,0,0);
+        }
+        try(var pass=enc.createRenderPass(()->"Lumina Engine aerial perspective",target.getColorTextureView(),Optional.empty())){
+            pass.setPipeline(AIR);pass.setUniform("AtmosphereFrame",uniform);
+            pass.bindTexture("InSampler",clouds.view,cache.getClampToEdge(FilterMode.LINEAR));
+            pass.bindTexture("NativeSampler",weather,cache.getRepeat(FilterMode.LINEAR));
+            pass.bindTexture("DepthSampler",target.getDepthTextureView(),cache.getClampToEdge(FilterMode.NEAREST));
+            pass.draw(3,1,0,0);
+        }
     }
 
     private static void writeFrame(Matrix4fc projection, LevelRenderState level, boolean showClouds, float skyLight, float partial) {
@@ -188,7 +206,6 @@ public final class WorldAtmosphere {
             if(texture!=null && texture.getWidth(0)==w && texture.getHeight(0)==h) return;
             close(); var dev=RenderSystem.getDevice();
             int usage=scale==1 ? GpuTexture.USAGE_COPY_DST : GpuTexture.USAGE_RENDER_ATTACHMENT;
-            if(this==clouds)usage|=GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_RENDER_ATTACHMENT;
             texture=dev.createTexture(() -> "Lumina Engine "+name, usage | GpuTexture.USAGE_TEXTURE_BINDING,
                     GpuFormat.RGBA8_UNORM,w,h,1,1);
             view=dev.createTextureView(texture);

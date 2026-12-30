@@ -49,6 +49,20 @@ class TerrainFaceSplitTest {
         assertNull(TerrainFaceSplit.split(vertices, CROSSING, new CompactVectorArray(2)));
     }
 
+    @Test void crossingFacesPreserveNativeAdmissionForBothSortModesOnlyWithExactLayout() {
+        var split = TerrainFaceSplit.split(encode(CROSSING), CROSSING, new CompactVectorArray(2));
+        assertNotNull(split);
+        var mapping = new TerrainTranslucency(split.sortingPositions(), split.layout());
+        int raster = 6 * split.layout().rasterFaces().length;
+        assertTrue(raster > 12);
+        assertEquals(raster, 6 * split.layout().indices(new int[]{1, 0}, false).length);
+        assertEquals(raster, 6 * split.layout().indices(new int[raster/6], true).length);
+        assertTrue(mapping.matchesSplitDraw(12, raster));
+        org.junit.jupiter.api.Assertions.assertFalse(mapping.matchesSplitDraw(6, raster));
+        org.junit.jupiter.api.Assertions.assertFalse(mapping.matchesSplitDraw(12, raster + 6));
+        org.junit.jupiter.api.Assertions.assertFalse(new TerrainTranslucency(CROSSING, null).matchesSplitDraw(12, raster));
+    }
+
     private static ByteBuffer encode(float[] positions) {
         var vertices = ByteBuffer.allocate(positions.length / 3 * STRIDE).order(ByteOrder.nativeOrder());
         for (int i = 0; i < positions.length; i += 3) {

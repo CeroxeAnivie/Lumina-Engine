@@ -43,6 +43,7 @@ public final class ClientBlockLights {
     }
     private ClientBlockLights() {}
     public static BlockLightIndex index() { return INDEX; }
+    public static boolean current(ClientLevel level){return level!=null&&level==world;}
     private static final long[] columnChanges=new long[256];
     private static int columnSlot(int x,int z){return (x&15)+16*(z&15);}
     public static long columnRevision(int x,int z){return columnChanges[columnSlot(x,z)];}
@@ -71,6 +72,7 @@ public final class ClientBlockLights {
         ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> {
             if (level != world) { reset(); world = level; }
             chunks.put(chunk.getPos(), chunk);
+            top.ceroxe.luminaengine.bridge.SectionIrradiance.columnChanged(level,chunk.getPos().x(),chunk.getPos().z());
             columnChanges[columnSlot(chunk.getPos().x(),chunk.getPos().z())]++;
             refreshBeacons(chunk);
             INDEX.removeChunk(chunk.getPos().x(), chunk.getPos().z(), chunk.getMinSectionY(), chunk.getSections().length);
@@ -92,6 +94,7 @@ public final class ClientBlockLights {
 
     private static void retireColumn(LevelChunk chunk) {
         var pos = chunk.getPos();
+        top.ceroxe.luminaengine.bridge.SectionIrradiance.columnChanged(world,pos.x(),pos.z());
         pending.remove(pos);
         columnChanges[columnSlot(pos.x(),pos.z())]++;
         beaconChunks.remove(pos);

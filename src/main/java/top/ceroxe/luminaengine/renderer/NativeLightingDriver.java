@@ -101,7 +101,8 @@ final class NativeLightingDriver implements AutoCloseable {
             opticalNativeMonitor=null;
         }
     }
-    void reportStartup(){
+    void reportStartup(){reportStartup(null);}
+    void reportStartup(String reason){
         StartupStage stage=startupStage;
         var progress=nativeStartupProgress;
         String activePso="";
@@ -120,7 +121,7 @@ final class NativeLightingDriver implements AutoCloseable {
             if (stage.floor < StartupStage.WORLD_READY.floor) activePso=progress.activePso();
         }
         long resolved = progress == null ? 0 : progress.cacheHits() + progress.cacheMisses();
-        RenderStatus.starting(stage.label,activePso,startupStartedNanos,stage.floor,stage.ceiling,resolved);
+        RenderStatus.starting(reason==null?stage.label:reason,activePso,startupStartedNanos,stage.floor,stage.ceiling,resolved);
     }
     private void sampleNativeStartup(long priorSession, long expectedSession){
         try{
@@ -270,11 +271,15 @@ final class NativeLightingDriver implements AutoCloseable {
             throw new IllegalStateException("Previous renderer frame still owns submission");
         var transactions=List.copyOf(pending);
         var delivery=new CompletableFuture<WorldPacket>();
+        long queued=StageTiming.recording()?System.nanoTime():0;
+        long camera=StageTiming.ENABLED?StageTiming.camera():0;
         worldBusy=true;
         try{
             owner.execute(()->{
                 boolean applying=true;
-                try{
+                try(var timing=StageTiming.steps("owner.worldInputs",camera,request.sequence())){
+                    if(queued!=0)timing.enqueued(queued);
+                    timing.units(transactions.size());
                     if(asyncClosing)throw new CancellationException("Renderer closed before world submission");
                     if(renderer==null)openRenderer(requested);
                     else if(!requested.equals(plan)){lighting.nativeLightingPlan(requested);plan=requested;}
@@ -283,8 +288,10 @@ final class NativeLightingDriver implements AutoCloseable {
                     applying=false;
                     if(view!=null&&!startupComplete)startupStage(StartupStage.SUBMIT);
                     var actual=request.toBuilder().minimumSceneRevision(revision).build();
+                    timing.next(view==null?"owner.publishOnly":"owner.submitWorld");
                     var output=view==null?Optional.<RtxptWorldFrameLease>empty():
                             renderer.extension(RtxptWorldAccess.class).orElseThrow().submitWorld(actual,view);
+                    timing.next("owner.delivery");
                     if(view!=null)captureOpticalNativeEvents(actual.sequence(),revision);
                     if(output.isPresent()&&!startupComplete){startupComplete=true;startupStage(StartupStage.PRESENT);}
                     // The main pass may already be running the same-frame vanilla

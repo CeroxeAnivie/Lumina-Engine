@@ -106,7 +106,7 @@ abstract class TerrainSectionCompilerMixin {
             SectionBufferBuilderPack builders,CallbackInfoReturnable<SectionCompiler.Results> result,
             @Share("opticalCapture") LocalRef<OpticalMediumGeometry.Capture> captureRef){
         if (region instanceof OpticalRasterRegion raster && raster.isFallback()) return;
-        if (WaterMediumGeometry.ENABLED) WaterMediumGeometry.beginSection();
+        WaterMediumGeometry.beginSection();
         captureRef.set(new OpticalMediumGeometry.Capture(section,luminaengine$optics));
     }
 
@@ -143,17 +143,7 @@ abstract class TerrainSectionCompilerMixin {
         var capture = captureRef.get();
         var original = raster == null ? region : raster.original();
         List<OpticalMediumMesh> media = capture == null ? List.of() : capture.finish(original,section);
-        if (WaterMediumGeometry.ENABLED) {
-            var water = WaterMediumGeometry.finishSection();
-            if (water != null) {
-                if (media.isEmpty()) media = List.of(water);
-                else {
-                    var both = new ArrayList<>(media);
-                    both.add(water);
-                    media = List.copyOf(both);
-                }
-            }
-        }
+        media=WaterMediumGeometry.finishMedia(media);
         ((TerrainCompileSnapshot)(Object)compiled).luminaengine$prepareTerrain(media);
         luminaengine$splitRasterFaces(compiled, sorting, builders);
         if (raster != null && raster.omittedModels()) {

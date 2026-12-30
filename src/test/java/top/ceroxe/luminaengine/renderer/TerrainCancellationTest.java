@@ -15,7 +15,10 @@ import static org.junit.jupiter.api.Assertions.*;
 class TerrainCancellationTest {
     private static Object pending(TerrainFrame frame,CameraFrame view,CompletableFuture<NativeLightingDriver.WorldPacket> future) throws Exception {
         var constructor=pendingType().getDeclaredConstructors()[0];constructor.setAccessible(true);
-        return constructor.newInstance(frame,view,1L,1L,RenderSettings.revision(),System.nanoTime(),true,future);
+        var request=constructor.newInstance(frame,view,1L,1L,RenderSettings.revision(),System.nanoTime(),null,future);
+        var submitted=pendingType().getDeclaredMethod("submitted");submitted.setAccessible(true);
+        assertEquals(Boolean.TRUE,submitted.invoke(request));
+        return request;
     }
     @Test void identicalViewFromAnotherFrameNeverAuthorizesPresentation() throws Exception {
         var projection = new org.joml.Matrix4f().setPerspective(1.0f, 1.0f, 300, 0.05f, true);

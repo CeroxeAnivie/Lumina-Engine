@@ -59,7 +59,8 @@ class AtlasFeatureTest {
             assertEquals(FloatBuffer.wrap(expectedLight),mesh.lightmapCoordinates());
             assertEquals(FloatBuffer.wrap(new float[]{1,0, 0,0, 0,1, 0,0, 1,0, 1,1}),mesh.textureCoordinates());
             assertEquals(IntBuffer.wrap(new int[]{0,1,2, 3,4,5}),mesh.triangleIndices());
-            assertEquals(LongBuffer.wrap(new long[]{staged.left().materialId(true),staged.right().materialId(true)}),
+            assertNotEquals(staged.left().materialId(true),mesh.triangleMaterialIds().get(0),"display must not use coverage-only mip RGB");
+            assertEquals(LongBuffer.wrap(new long[]{staged.left().surfaceMaterial(material),staged.right().surfaceMaterial(material)}),
                     mesh.triangleMaterialIds());
             assertSame(feature,atlas.feature(source,material));
         }

@@ -69,7 +69,8 @@ public enum RenderSettings {
     LENS_FALLOFF("lensFalloff", "lensFalloff", 0, 200, 100),
     LENS_FRINGE("lensFringe", "lensFringe", 0, 200, 100),
     ADAPTATION("adaptation", "adaptation", 10, 300, 100),
-    VANILLA_WATER("vanillaWater", "vanillaWater", 0, 1, 0, true);
+    VANILLA_WATER("vanillaWater", "vanillaWater", 0, 1, 0, true),
+    COMPACT_LIGHTING("compactLightingGain", "compactLightingGain", 0, 1, 0, true);
 
     private static volatile Map<RenderSettings, Integer> overrides = Map.of();
     private static volatile Map<RenderSettings, Integer> preview = Map.of();
@@ -143,7 +144,7 @@ public enum RenderSettings {
     }
 
     Integer override() { return overrides.get(this); }
-    boolean restartOnly() { return this == VANILLA_WATER; }
+    boolean restartOnly() { return this == VANILLA_WATER || this == COMPACT_LIGHTING; }
     public boolean startedEnabled() {
         Integer initial = startup.get(this);
         return initial == null ? enabled() : initial != 0;
@@ -202,7 +203,7 @@ public enum RenderSettings {
                 LuminaEngineClient.LOG.warn("Could not remove invalid render settings: file={}", path, failure);
             }
         }
-        startup = Map.of(VANILLA_WATER, VANILLA_WATER.value());
+        startup = Map.of(VANILLA_WATER, VANILLA_WATER.value(), COMPACT_LIGHTING, COMPACT_LIGHTING.value());
     }
 
     void save(Integer value) throws IOException {

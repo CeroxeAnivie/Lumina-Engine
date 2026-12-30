@@ -108,7 +108,7 @@ final class GraphicsCatalog {
         add("highContrastBlockOutline", o.highContrastBlockOutline());
         section("advanced", "compat");
         add("preferredGraphicsBackend", o.preferredGraphicsBackend());
-        mod(VANILLA_WATER);
+        mod(COMPACT_LIGHTING, VANILLA_WATER);
         for (var key : RenderSettings.values()) session.require(key.key());
     }
 

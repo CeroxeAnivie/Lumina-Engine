@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import top.ceroxe.luminaengine.RenderStatus;
-import top.ceroxe.luminaengine.bridge.WaterMediumGeometry;
+import top.ceroxe.luminaengine.bridge.LiquidMedia;
 import top.ceroxe.luminaengine.bridge.MinecraftLighting;
 import net.minecraft.core.BlockPos;
 import org.spongepowered.asm.mixin.Unique;
@@ -22,7 +22,7 @@ abstract class WaterFogMixin {
     @Inject(method = "setupFog", at = @At("RETURN"))
     private void softenWaterFog(FogData fog, Camera camera, ClientLevel level, float distance,
                                 DeltaTracker delta, CallbackInfo ci) {
-        if (!WaterMediumGeometry.ENABLED || RenderStatus.current().mode() != RenderStatus.Mode.ACTIVE) return;
+        if (!LiquidMedia.tracesWater() || RenderStatus.current().mode() != RenderStatus.Mode.ACTIVE) return;
 
         // Eye adaptation can lift the biome's dominant blue channel to full brightness.
         // Tone just that excess towards a muted blue-green, keeping neutral and green water intact.

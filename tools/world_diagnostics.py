@@ -1,4 +1,4 @@
-"""Offline world audit v2. Never starts a game, recorder or profiler.
+"""Offline world audit v2/v3. Never starts a game, recorder or profiler.
 
 `tiles DIR` decodes the audit, `trial DIR` validates a single isolated trial,
 `compare DIR...` compares trial windows. C/N both record lists anew every
@@ -18,6 +18,7 @@ import struct
 
 HEADER = struct.Struct('<6Q')
 PATCH_BYTES = 2048 * 1024
+DETAIL_BYTES = PATCH_BYTES + 2048 * 256 + 65536
 MAGIC = 0x3252545241554449
 MODES = dict(A='instrument-free trial control', B='omit display fallback',
              C='same-frame sparse list replay', D='omit sparse visibility',
@@ -25,7 +26,13 @@ MODES = dict(A='instrument-free trial control', B='omit display fallback',
              G='omit directional flux', H='omit world receiver integration',
              I='visibility and minimal outputs', J='opaque-only executable',
              K='omit tile ordering', L='force generic inventory',
-             N='same-frame list recording control', O='opaque subset control')
+             N='same-frame list recording control', O='opaque subset control',
+             P='disable wave root collection', Q='omit both sparse and directional visibility',
+             R='compact unresolved pixels, indirect full shading', S='material, coverage, fog and output floor',
+             T='disable connected component production', U='omit display flux consumption only',
+             V='early raster-verified flux load', W='late raster-verified flux load',
+             X='omit same-sheet interpolation', Y='omit display sparse light search and its visibility',
+             Z='restrict collection to one region and one batch')
 
 
 def require(ok, why):
@@ -137,12 +144,31 @@ def trial(d, m):
     raw = (d/'game.log').read_bytes().decode('utf8','replace')
     meta = re.findall(r'WORLD_COST seq=(\d+) rev=(\d+) mode=(.) eligible=(\d) single=(\d) grid=(\d+x\d+) view=(\d+x\d+)',raw)
     actual = {int(s):(int(r),key,int(elig),int(single),grid,view) for s,r,key,elig,single,grid,view in meta}
+    require(len(actual)==len(meta),'repeated cost marker')
     for s,r in rev.items():
         rr,key,elig,single,grid,view = actual[s]
         require((rr,key,single)==(r,mode,0 if mode=='L' else elig), f'trial selection {s}')
-        require(view in m['ready'] and (grid==view)==(m['scale']==1), 'grid mismatch')
+        extent=tuple(map(int,view.split('x')))
+        require(view in m['ready'] and tuple(map(int,grid.split('x')))==tuple(math.ceil(v/m['scale']) for v in extent), 'grid mismatch')
+    if mode in ('V','W','U'):
+        require(any(stats.get('GPU.'+k,{}).get('n')==len(rev) for k in ('DirectionalOpticalFlux','FiniteOpticalFlux')),'missing flux producer')
+    if mode in ('X','R','K','T'):require(m['scale']!=1,'requires a coarse grid')
+    if mode=='Z':require(all(actual[s][2] for s in rev),'no wave candidate variant')
     if mode=='G':
         require('GPU.DirectionalOpticalFlux' not in stats, 'directional flux still present')
+    queue=None
+    if mode=='R':
+        checks={int(s):tuple(map(int,x)) for s,*x in re.findall(r'WORLD_QUEUE_CHECK seq=(\d+) queued=(\d+) consumed=(\d+) fast=(\d+) invalid=(\d+) dispatched=(\d+) rows=(\d+) generation=(\d+) inputSum=(\d+) outputSum=(\d+)',raw)}
+        for s in rev:
+            require(s in checks,f'missing queue check {s}')
+            count,consumed,fast,invalid,dispatched,ny,gen,src,dst=checks[s]
+            require(gen==(s&0xffffffff) and ny==(count+16383)//16384 and dispatched==count and src==dst,f'queue transfer mismatch {s}')
+            require(count==consumed and not invalid and count+fast==math.prod(map(int,actual[s][-1].split('x'))),f'queue loss {s}')
+        queue=dict(queued=summarize([checks[s][0] for s in rev]),fast=summarize([checks[s][2] for s in rev]))
+        for k in ('WorldQueueClassifyAndShade','WorldQueueTransferAndIntegrate'):
+            require(stats['GPU.'+k]['n']==len(rev),'queue timestamp missing');queue[k]=stats['GPU.'+k]
+    if mode=='S':require(not any('GPU.'+k in stats for k in ('WorldLighting','DirectionalOpticalFlux','FiniteOpticalFlux')),'floor still lit')
+    if mode=='T':require(m['scale']!=1,'group ablation requires coarse grid')
     fallback = None
     if mode in ('C','N'):
         checks = {int(s):(int(a),int(b)) for s,a,b in re.findall(r'WORLD_LIST_CHECK seq=(\d+) mismatch=(\d+) overflow=(\d+)',raw)}
@@ -150,7 +176,7 @@ def trial(d, m):
         require(stats['GPU.WorldRecordDisplayLists']['n']==len(rev),'missing replay prepass')
         fallback = sum(checks[s][1] for s in rev) if mode=='C' else None
     write(d/'trial.json',dict(mode=mode, label=MODES[mode], diagnosticOnly=True,
-          replayFallback=fallback, eligible=sum(actual[s][2] for s in rev), frames=len(rev),
+          replayFallback=fallback,queue=queue, eligible=sum(actual[s][2] for s in rev), frames=len(rev),
           frameMs=stats['frameMs'], shading=stats['GPU.WorldShading'], lighting=stats.get('GPU.WorldLighting')))
 
 
@@ -167,21 +193,23 @@ def compare(dirs):
         mode=key[-1]
         if mode in 'ANO':
             continue
-        control={'C':'N','J':'O'}.get(mode,'A')
+        control={'C':'N','J':'O','V':'W'}.get(mode,'A')
         refs=trials.get((*key[:-1],control),[])
         require(len(refs)==len(values), 'unpaired '+mode+'/'+control)
         for (ref,a),(sample,b) in zip(refs,values):
-            if mode=='L':
+            if mode in ('L','P'):
                 require(a['eligible']==a['frames'] and b['eligible']==b['frames'], 'not single-group eligible')
             out.append(dict(control=ref,trial=sample,case=MODES[mode],scale=key[1],
                  frameDeltaMs=a['frameMs']['mean']-b['frameMs']['mean'],
+                 p95DeltaMs=a['frameMs']['p95']-b['frameMs']['p95'],p99DeltaMs=a['frameMs']['p99']-b['frameMs']['p99'],
+                 gridDeltaMs=a['lighting']['p50']-b['lighting']['p50'] if a['lighting'] and b['lighting'] else None,
                  shadingDeltaMs=a['shading']['p50']-b['shading']['p50'],
                  includesListRecording=mode=='C',subsetOnly=mode=='J',diagnosticOnly=True))
     require(out,'no pairs')
     write(dirs[0].parent/'isolated-deltas.json',out)
 
 
-def records(stream, seqs, extent):
+def records(stream, seqs, extent,version=2):
     seen=set()
     while True:
         h=stream.read(HEADER.size)
@@ -189,7 +217,8 @@ def records(stream, seqs, extent):
             break
         require(len(h)==HEADER.size,'short header')
         magic,s,r,w,h,size=HEADER.unpack(h)
-        require(magic==MAGIC and (w,h)==extent and size in (PATCH_BYTES,PATCH_BYTES+4*w*h),'invalid sidecar header')
+        base=DETAIL_BYTES if version==3 else PATCH_BYTES
+        require(magic==MAGIC+((version-2)<<56) and (w,h)==extent and size in (base,base+4*w*h),'invalid sidecar header')
         data=stream.read(size)
         require(len(data)==size,'truncated sidecar')
         # The game still presents during JFR shutdown. Validate the extra blocks
@@ -205,7 +234,7 @@ def records(stream, seqs, extent):
 def route_image(d,s,data,view,np):
     from PIL import Image
     w,h=view
-    code=np.frombuffer(data,dtype='<u4',offset=PATCH_BYTES).reshape(h,w)
+    code=np.frombuffer(data,dtype='<u4',offset=len(data)-4*w*h).reshape(h,w)
     require(np.all(code>>31==1),'unwritten map pixel')
     route=code&7
     reason=(code>>3)&127
@@ -218,7 +247,7 @@ def route_image(d,s,data,view,np):
     return np.bincount(route.ravel(),minlength=5).tolist()
 
 
-def analyze_patch(a, bank, grid, view, s, out, totals, np):
+def analyze_patch(a, bank, grid, view, s, out, totals, np, extra=None):
     # Preserve exact IDs, pre-transform triangle corners, alpha witnesses, actual
     # node/slot order and nearest recorded accepted traversal event (not sorted t).
     n=0
@@ -234,6 +263,11 @@ def analyze_patch(a, bank, grid, view, s, out, totals, np):
             require(x<width and y<height and (x%8+8*(y%8))==lane,'tile coordinate')
             n+=1
             nn,nl,nr,pos=map(int,r[11]);reason,route,layers,textures=map(int,r[12]);single=layers==1 if not bank else bool(r[1].any() or r[2].any())
+            detail=None
+            if extra is not None:
+                detail=extra[bank,zone,lane]
+                require(detail[0,3]==0x33444e45,'missing extended witness')
+                single=single and detail[0,0]<=1 and detail[0,1]<=1 and (not bank or not detail[4,1])
             nodes=list(map(int,r[16:28].reshape(-1)[:nn]));slots=list(map(int,r[28:28+min(nl,12),0]))
             complete=nn<=48 and nl<=12 and nr<=6
             totals['patchPixels']+=1;totals['incompleteLists']+=int(not complete)
@@ -245,11 +279,18 @@ def analyze_patch(a, bank, grid, view, s, out, totals, np):
                                 blocker=list(map(int,r[off+3,:3])),distance=float(f[off+3,3]),origin=f[off].tolist(),direction=f[off+1].tolist()))
             contrib=f[28:28+min(nl,12),1:]
             win=[]
-            if len(contrib) and complete and single:
+            if len(contrib) and complete and single and (detail is None or detail[0,1]==1):
                 win=[slots[i] if contrib[i,k]>0 else None for k,i in enumerate(contrib.argmax(axis=0))]
             row=dict(seq=s,bank=bank,zone=zone,pixel=[x,y],owner=owner,reason=reason,route=route,layers=layers,
                      complete=complete,nodeCount=nn,sourceCount=nl,segments=nr,nodes=nodes,slots=slots,contrib=contrib.tolist(),
                      peakRGBSlot=win,events=events,raw=r[:16].tolist())
+            if detail is not None:
+                row['detail']=detail.tolist();row['singleContext']=bool(single)
+                row['potentialPeak']=detail.view('<f4')[8:11].reshape(-1)[:nl].tolist()
+                row['visibilityRGB10']=[[(int(v)>>i)&1023 for i in (0,10,20)] if v else None for v in detail[11:14].reshape(-1)[:nl]]
+                if single and complete and win:
+                    for slot,visibility in zip(slots,row['visibilityRGB10']):
+                        if visibility is not None:totals['shadowedPeakCandidate' if slot in win else 'shadowedNonPeakCandidate']+=1
             out.write(json.dumps(row,separators=(',',':'),allow_nan=False)+'\n')
             if not single:
                 continue
@@ -264,6 +305,13 @@ def analyze_patch(a, bank, grid, view, s, out, totals, np):
                 if p not in pixels:
                     continue
                 u=pixels[p];totals['adjacent']+=1
+                if extra is not None and np.array_equal(r[1,:3],u[1,:3]):
+                    for idx,name in ((14,'sun'),(15,'moon')):
+                        va,vb=[int(extra[bank,zone,(t[0]%8)+8*(t[1]%8),idx,3]) for t in ((x,y),p)]
+                        if va and vb:
+                            totals[name+'SameOwnerPairs']+=1
+                            delta=max(abs(((va>>k)&1023)-((vb>>k)&1023)) for k in (0,10,20))
+                            totals[name+('Flat' if delta<=1 else 'Edge' if delta>32 else 'Soft')]+=1
                 if not np.array_equal(r[1,:2],u[1,:2]) or r[1,2]==u[1,2]:
                     continue
                 totals['primitiveSplit']+=1
@@ -286,7 +334,7 @@ def analyze_patch(a, bank, grid, view, s, out, totals, np):
     require(n>0,'missing patch bank')
 
 
-def packet_work(counts, grid, view):
+def packet_work(counts, grid, view, paired=False):
     """Check closure per frame, before combining counts across scene revisions."""
     if not any(('WorldShading','waveAttempts') in c for c in counts.values()):
         return None  # Original v2 captures lack these counters; do not report zeros.
@@ -300,7 +348,8 @@ def packet_work(counts, grid, view):
         for stage in ([display] if grid==view else [display,'WorldLighting']):
             attempts,accepted,fallback,leaves=[value(stage,k) for k in
                 ('waveAttempts','waveAccepted','waveFallback','waveLeaves')]
-            require(accepted+fallback==attempts and leaves<=12*accepted, f'{seq}: incomplete candidate search')
+            # Since focus v2 a wave may contain two disjoint 12-leaf lists.
+            require(accepted+fallback==attempts and leaves<=(24 if paired else 12)*accepted, f'{seq}: incomplete candidate search')
         emit,culled,empty,skipped,resolve,reconstruct=[value(display,'directional.'+k) for k in
             ('emit','emissionRejected','empty','emptyReceiverRejected','resolve','reconstruct')]
         require(culled<=emit and skipped<=empty<=resolve and skipped+reconstruct==resolve,
@@ -314,36 +363,100 @@ def packet_work(counts, grid, view):
         else:
             scanned,joined,candidates,main,extra=[value('WorldLighting',k) for k in
                 ('groupScans','joinedCells','secondCandidates','partialPrimary','partialSecondary')]
-            require(main<=scanned<=math.prod(grid) and joined+candidates<=scanned and
+            overlap=c.get(('WorldLighting','joinedWithSecondary'),0)
+            require(0<=overlap<=min(joined,candidates) and main<=scanned<=math.prod(grid) and joined+candidates-overlap<=scanned and
                     centres<=extra<=candidates and primary<=15*main and secondary<=15*extra,
                     f'{seq}: invalid connected component counts')
     return dict(frames=len(counts),meanPerFrame={k:v/len(counts) for k,v in sorted(totals.items())},
                 note='Wave counts refer to lists, not pixels. Work avoided is not elapsed time saved.')
 
 
+def medium_rows(d):
+    by_seq={}
+    with (d/'game.log').open(encoding='utf8',errors='replace') as stream:
+        for line in stream:
+            if 'WORLD_MEDIUM' not in line:continue
+            record=dict(re.findall(r'(\w+)=([^\s]+)',line.split('WORLD_MEDIUM',1)[1]))
+            s=int(record['seq'])
+            if 'slot' not in record:
+                require(s not in by_seq,'duplicate medium snapshot')
+                by_seq[s]=dict(**{k:int(v) for k,v in record.items()},bounds=[])
+            else:
+                lo,hi=([float(x) for x in record[k].split(',')] for k in ('lo','hi'))
+                require(len(lo)==len(hi)==3 and all(math.isfinite(a+b) and a<=b for a,b in zip(lo,hi)),'medium bounds')
+                by_seq[s]['bounds'].append([int(record['slot']),lo,hi])
+                if 'parts' in record:by_seq[s].setdefault('parts',[]).append(int(record['parts']))
+    return by_seq
+
+
+def flux_detail(seq,rev,data,c,media):
+    require(len(data)==65536,'flux sidecar size')
+    out=dict(sequence=seq,revision=rev,media=media,jobs=[],masks=[],samples=[])
+    labels='terminal miss blocked invalidMedium contact absorption noTransition limit stack reach crossed reflected nonStraight projected nonPlanar front upstream powered guided reserved'.split()
+    labels+=['paths'+str(i) for i in range(8)]+['straight0','straight1','planar0','planar1','nonFinite']
+    for i,name in enumerate(('directional','finite')):
+        v=struct.unpack_from('<256Q',data,i*2048)
+        def n(k):return c['WorldShading',name+'.'+k]
+        require(sum(v[20:28])==n('reconstruct') and v[13]==n('deposit') and v[0]>=v[12]>=v[13]>=v[14]>=v[15],f'{seq}: invalid {name} path')
+        require(n('receiver')==n('nonzero')+n('zero')+v[32],f'{seq}: missing radiance')
+        out[name]=dict(zip(labels,v))
+        if i:continue
+        if n('emit'):
+            require(media is not None and media['rev']==rev and media['directional'],'missing medium generation')
+            require(media['snapshot'] and len(media['bounds'])==media['rows'],'partial medium snapshot')
+        require(sum(v[:10])==n('emit')-n('emissionRejected') and sum(v[64:96])==sum(v[48:50])==n('emit') and
+                sum(v[96:128])==n('emissionRejected') and sum(v[128:160])==v[10] and sum(v[160:192])==v[0] and
+                v[15]>=v[16]>=v[17]>=v[18],f'{seq}: emission funnel mismatch')
+        for j,count in enumerate(v[64:96]):
+            if not count:continue
+            a=4096+128*j
+            s,r,idx,magic,w,h,seed,stop=struct.unpack_from('<8I',data,a)
+            require((s,r,idx,magic,w*h)==(seq&0xffffffff,rev&0xffffffff,j,0x334a4f42,count),'job identity or size')
+            out['jobs'].append(dict(index=j,extent=[w,h],seed=seed,groupEnd=stop,emitted=count,rejected=v[96+j],crossed=v[128+j],
+                terminal=v[160+j],vectors=struct.unpack_from('<20f',data,a+32),lattice=struct.unpack_from('<4i',data,a+112)))
+            for k in range(min(count,8)):
+                b=16384+128*(8*j+k);x,y,idx,magic=struct.unpack_from('<4I',data,b)
+                require(idx==j and magic==0x33524159 and x<w and y<h,'ray witness missing')
+                out['samples'].append(dict(job=j,cell=[x,y],originDirection=struct.unpack_from('<8f',data,b+16),
+                    firstMedium=struct.unpack_from('<4I',data,b+48),reasonStepsReflectionsStraight=struct.unpack_from('<4I',data,b+64),
+                    terminal=struct.unpack_from('<4I',data,b+80),positionAreaPower=struct.unpack_from('<8f',data,b+96)))
+        if n('emit'):
+            for j in range(5):
+                a=8192+j*560;axes=struct.unpack_from('<12f',data,a);bits=struct.unpack_from('<128I',data,a+48)
+                out['masks'].append(dict(axes=axes,enabled=axes[10]==1,occupied=sum(t.bit_count() for t in bits),words=bits))
+    return out
+
+
 def tiles(d,m):
     import numpy as np
-    require(m['auditVersion']==2 and not m.get('costTrial'),'expected isolated audit v2')
+    version=m['auditVersion'];require(version in (2,3) and not m.get('costTrial'),'expected isolated audit v2/v3')
     timings(d,m)
     summary=json.loads((d/'audit-summary.json').read_text());view=tuple(summary['view']);grid=tuple(summary['grid'])
     counts=defaultdict(dict);revisions={}
     for r in rows(d/'audit-counts.csv'):
         s=int(r['sequence']);revisions[s]=int(r['revision']);counts[s][r['pass'],r['key']]=int(r['count'])
-    seqs={s:(revisions[s],PATCH_BYTES+(4*math.prod(view) if i%64==0 else 0)) for i,s in enumerate(sorted(revisions)) if i%8==0}
+    base=DETAIL_BYTES if version==3 else PATCH_BYTES
+    seqs={s:(revisions[s],base+(4*math.prod(view) if i%64==0 else 0)) for i,s in enumerate(sorted(revisions)) if i%8==0}
     require(seqs and len(revisions)==summary['frames'],'missing counts')
-    work=packet_work(counts,grid,view)
+    work=packet_work(counts,grid,view,m.get('focusVersion',0)>=2)
+    flux=[];media=medium_rows(d) if version==3 else {}
     totals=[Counter(),Counter()];maps={}
     for s,c in counts.items():
         if grid!=view:
             require(sum(c['WorldLighting','distinctOwners.'+str(i)] for i in range(17))+c['WorldLighting','oversizedCell']==math.prod(grid),'cell histogram')
         require(c['WorldShading','nonzeroFlux']==sum(c['WorldShading',k] for k in ('fluxZero','fluxLT001','fluxLT01','fluxGE01')),'flux bins')
     with (d/'audit.csv.tiles').open('rb') as f,(d/'neighborhoods.jsonl').open('w',encoding='utf8') as out:
-        for s,rev,data in records(f,seqs,view):
+        for s,rev,data in records(f,seqs,view,version):
             a=np.frombuffer(data,dtype='<u4',count=PATCH_BYTES//4).reshape(2,16,64,64,4)
+            extra=None
+            if version==3:
+                extra=np.frombuffer(data,dtype='<u4',offset=PATCH_BYTES,count=2048*64).reshape(2,16,64,16,4)
+                flux.append(flux_detail(s,rev,data[base-65536:base],counts[s],media.get(s)))
             for bank in range(1+int(grid!=view)):
-                analyze_patch(a,bank,grid,view,s,out,totals[bank],np)
-            if len(data)>PATCH_BYTES:
+                analyze_patch(a,bank,grid,view,s,out,totals[bank],np,extra)
+            if len(data)>base:
                 maps[s]=route_image(d,s,data,view,np)
+    if version==3:write(d/'flux-paths.json',flux)
     require(maps,'no full route map')
     write(d/'neighborhood-summary.json',dict(display=totals[0],grid=totals[1] if grid!=view else None,maps=maps,packetWork=work,
           legend='dark background, red recompute, purple layers, yellow instance, orange primitive, brown unsupported, pink radius, blue center, green support',

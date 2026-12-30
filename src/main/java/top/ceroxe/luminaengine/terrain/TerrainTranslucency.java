@@ -58,6 +58,13 @@ public final class TerrainTranslucency {
         return state == null ? null : ((Owner)(Object)state).luminaengine$translucency();
     }
 
+    /** The snapshot predates clipping for GL sorting. Only the layout owned by
+     * this section can certify the mapping; compare both sides, not just size. */
+    public boolean matchesSplitDraw(int capturedIndices, int rasterIndices) {
+        return split != null && capturedIndices == 6 * split.originalCentroids().size()
+                && rasterIndices == 6 * split.rasterFaces().length && rasterIndices > capturedIndices;
+    }
+
     public boolean needsUpload(Camera camera) {
         Camera previous = uploaded;
         if (previous == null || previous.enabled != camera.enabled) return true;

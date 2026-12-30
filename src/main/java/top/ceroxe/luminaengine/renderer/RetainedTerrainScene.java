@@ -445,11 +445,13 @@ final class RetainedTerrainScene {
             int flags=1|(mesh.layer.pipeline().isCull()?2:0)|(mesh.cutout?4:0)|(mesh.layer.translucent()?8:0);
             long cameraOwner=node.cameraView==null?node.id:node.cameraId;
             if(cameraOwner<=0||cameraOwner>>>56!=0)return null;
-            ids[count++]=cameraOwner|((long)flags<<56);
+            // Only FluidRenderer's isolated water quads carry the polygon inset.
+            // Resource-pack display models above and glass camera rows do not.
+            ids[count++]=cameraOwner|((long)(flags|(mesh.displayOnly()&&mesh.layer.translucent()?32:0))<<56);
             if((node.displayExtra==null)!=(mesh.displayExtra()==null))return null;
             if(node.displayExtra!=null){
                 if(node.extraId<=0||node.extraId>>>56!=0||node.displayExtra.asset().triangleCount()*3!=mesh.displayExtra().indexCount())return null;
-                ids[count++]=node.extraId|((long)flags<<56);
+                ids[count++]=node.extraId|((long)(flags|32)<<56);
             }
         }
         return count==ids.length?ids:Arrays.copyOf(ids,count);

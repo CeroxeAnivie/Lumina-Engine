@@ -50,13 +50,20 @@ abstract class AtmosphericFogMixin {
             float distanceBlocks, DeltaTracker delta, Operation<Void> setup, @Local(argsOnly = true) int distanceChunks,
             @Local(argsOnly = true) float darken) {
         setup.call(selected, cameraFog, camera, level, distanceBlocks, delta);
+        // Preserve vanilla ranges for fallback. The native compositor alone
+        // replaces the selected lava term; blindness and darkness keep priority.
+        cameraFog.setData(top.ceroxe.luminaengine.bridge.LiquidMedia.LAVA_FOG,
+                fogEnabled&&selected instanceof net.minecraft.client.renderer.fog.environment.LavaFogEnvironment);
         if (WorldFaultTrace.ENABLED) WorldFaultTrace.log("fog.setup", WorldFaultTrace.fog(cameraFog)
                 + " env=" + selected.getClass().getSimpleName() + " envId=" + System.identityHashCode(selected)
                 + " eye=" + camera.position() + " distance=" + distanceBlocks + " ticks=" + delta.getGameTimeDeltaTicks()
                 + " rain=" + level.getRainLevel(delta.getGameTimeDeltaPartialTick(false))
                 + " thunder=" + level.getThunderLevel(delta.getGameTimeDeltaPartialTick(false))
                 + " enabled=" + fogEnabled + " mode=" + RenderStatus.current().mode());
-        if (!fogEnabled || RenderControl.disabled() || RenderStatus.current().mode() != RenderStatus.Mode.ACTIVE
+        // Selection must not oscillate with the previous frame's handoff result.
+        // Vanilla water has no native volume, so retain its camera fog unchanged.
+        if (!fogEnabled || RenderControl.disabled()
+                || (selected instanceof WaterFogEnvironment && !top.ceroxe.luminaengine.bridge.LiquidMedia.tracesWater())
                 || !AtmosphericMedium.samplesAir(selected, Minecraft.getInstance().gui.hud.getBossOverlay().shouldCreateWorldFog())) return;
         FogData air = cameraFog;
         boolean underwater = selected instanceof WaterFogEnvironment;

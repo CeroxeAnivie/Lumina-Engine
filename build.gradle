@@ -232,7 +232,7 @@ def compileShaders = registerShaders('compileDisplayShaders', shaderSources, com
 // Historical GPU regression inputs must never enter the mod or its startup linker.
 def fixtureSources = layout.buildDirectory.dir('generated/luminaengine-shaders/fixture-sources')
 def collectFixtures = tasks.register('collectShaderFixtures', Sync) {
-    from(shaderSources) { exclude 'print_resolve.fsh' }
+    from(shaderSources) { exclude 'print_resolve.fsh', 'cloud_layer.fsh', 'cloud_resolve.fsh' }
     from('src/test/shaders')
     into(fixtureSources)
 }

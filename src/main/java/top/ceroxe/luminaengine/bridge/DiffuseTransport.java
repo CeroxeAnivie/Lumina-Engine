@@ -2,7 +2,7 @@ package top.ceroxe.luminaengine.bridge;
 
 import java.util.Arrays;
 
-/** Low-frequency incident light, separate from visibility of the direct light source. */
+/** World-space indirect field, never a substitute for native direct-light visibility. */
 final class DiffuseTransport {
     // 8 sections on each side: enough for the visible receiver, its interpolation
     // taps and 8 four-block transport steps even at a camera-section boundary.

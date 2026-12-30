@@ -8,6 +8,7 @@ import java.util.Map;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.system.MemoryStack;
 import top.ceroxe.luminaengine.diagnostics.WorldFaultTrace;
+import top.ceroxe.luminaengine.diagnostics.StageTiming;
 import top.ceroxe.luminaengine.shaders.AsyncGlPrograms;
 import top.ceroxe.rt.renderer.rtxpt.RtxptWorldFrameLease;
 
@@ -94,19 +95,28 @@ public final class WorldFrameHandoff implements AutoCloseable {
                 glSemaphoreParameterui64EXT(imported.semaphore,GL_D3D12_FENCE_VALUE_EXT,frame.readyValue());
                 check("Set world ready value");
                 if(WorldFaultTrace.ENABLED)WorldFaultTrace.log("gl.wait.begin","seq="+frame.sequence()+" ready="+frame.readyValue());
-                glWaitSemaphoreEXT(imported.semaphore,NO_BUFFERS,imported.textures,LAYOUTS);
-                check("Wait for complete D3D12 world");
+                // The CPU call queues a wait. GL timestamps around it measure
+                // the queue interval, not the duration of the D3D12 dispatch.
+                try(var timing=StageTiming.gl("handoff.ready",StageTiming.camera(),frame.sequence())){
+                    if(timing!=null)timing.detail("slot="+frame.slot()+" gen="+frame.generation()+" ready="+frame.readyValue()+" done="+frame.completionValue());
+                    glWaitSemaphoreEXT(imported.semaphore,NO_BUFFERS,imported.textures,LAYOUTS);
+                    check("Wait for complete D3D12 world");
+                }
                 if(WorldFaultTrace.ENABLED)WorldFaultTrace.log("gl.wait.enqueued","seq="+frame.sequence());
                 owned=true;pending=new Completion(lease,imported);
-                glDrawArrays(GL_TRIANGLES,0,3);
-                check("Compose world color and depth without touching Minecraft targets");
+                try(var timing=StageTiming.gl("handoff.compose",StageTiming.camera(),frame.sequence())){
+                    glDrawArrays(GL_TRIANGLES,0,3);
+                    check("Compose world color and depth without touching Minecraft targets");
+                }
                 if(WorldFaultTrace.ENABLED)WorldFaultTrace.log("gl.compose.enqueued","seq="+frame.sequence());
-                finish();
+                try(var timing=StageTiming.gl("handoff.completion",StageTiming.camera(),frame.sequence())){finish();}
                 // One validated commit to both attachments. Until this point
                 // the original main target and all original draw calls were intact.
-                glBlitNamedFramebuffer(outputFbo,hostFbo,0,0,width,height,0,0,width,height,
-                        GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT,GL_NEAREST);
-                check("Commit complete world color and depth");
+                try(var timing=StageTiming.gl("handoff.commit",StageTiming.camera(),frame.sequence())){
+                    glBlitNamedFramebuffer(outputFbo,hostFbo,0,0,width,height,0,0,width,height,
+                            GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT,GL_NEAREST);
+                    check("Commit complete world color and depth");
+                }
                 if(WorldFaultTrace.ENABLED)WorldFaultTrace.log("gl.commit.enqueued","seq="+frame.sequence());
             }
             return true;

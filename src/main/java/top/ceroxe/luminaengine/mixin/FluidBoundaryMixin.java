@@ -21,6 +21,7 @@ import top.ceroxe.luminaengine.bridge.WaterMediumGeometry;
 @Mixin(FluidRenderer.class)
 abstract class FluidBoundaryMixin {
     @Unique private boolean luminaengine$rasterOnly;
+    @Unique private boolean luminaengine$boundary;
     @Unique private boolean luminaengine$emissive;
 
     @Inject(method="tesselate",at=@At("HEAD"))
@@ -28,8 +29,12 @@ abstract class FluidBoundaryMixin {
         luminaengine$rasterOnly=fluid.is(FluidTags.WATER);
         var profile=luminaengine$rasterOnly?null:LiquidOptics.profile(fluid);
         luminaengine$emissive=profile!=null&&profile.emissive();
-        if(WaterMediumGeometry.ENABLED&&luminaengine$rasterOnly){
-            WaterMediumGeometry.waterCell(pos.getX()&15,pos.getY()&15,pos.getZ()&15,fluid.getHeight(level,pos));
+        boolean registered=profile!=null&&!profile.emissive();
+        luminaengine$boundary=(WaterMediumGeometry.ENABLED&&luminaengine$rasterOnly)||registered;
+        luminaengine$rasterOnly|=registered;
+        if(luminaengine$boundary){
+            if(registered)WaterMediumGeometry.registeredCell(profile,pos,fluid.getHeight(level,pos));
+            else WaterMediumGeometry.waterCell(pos.getX()&15,pos.getY()&15,pos.getZ()&15,fluid.getHeight(level,pos));
             WaterMediumGeometry.captureContinuations(level,pos);
         }
     }
@@ -39,7 +44,7 @@ abstract class FluidBoundaryMixin {
     private void waterTopHeights(BlockAndTintGetter level,BlockPos pos,FluidRenderer.Output output,BlockState block,
             FluidState fluid,CallbackInfo ci,@Local(index=29) float ne,@Local(index=30) float nw,
             @Local(index=31) float se,@Local(index=32) float sw){
-        if(WaterMediumGeometry.ENABLED&&luminaengine$rasterOnly)
+        if(luminaengine$boundary)
             WaterMediumGeometry.cornerHeights(pos.getX()&15,pos.getY()&15,pos.getZ()&15,nw,sw,se,ne);
     }
     // Tag the vanilla geometry before its vertices are written, including any reverse face.
@@ -48,7 +53,7 @@ abstract class FluidBoundaryMixin {
             float x1,float y1,float z1,float u1,float v1,float x2,float y2,float z2,float u2,float v2,
             float x3,float y3,float z3,float u3,float v3,int color,int light,boolean back,CallbackInfo ci){
         if(luminaengine$rasterOnly){
-            if(WaterMediumGeometry.ENABLED) WaterMediumGeometry.rasterFace(x0,z0,x1,z1,x2,z2);
+            if(luminaengine$boundary) WaterMediumGeometry.rasterFace(x0,z0,x1,z1,x2,z2);
             if(builder instanceof BufferBuilder buffer)
                 ((TerrainSurfaceFlags.Writer)buffer).luminaengine$rasterOnlyQuads(((BufferBuilderAccess)buffer).luminaengine$vertices()/4,back?2:1);
         }else if(luminaengine$emissive&&builder instanceof BufferBuilder buffer){

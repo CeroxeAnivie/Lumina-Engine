@@ -14,6 +14,7 @@ import top.ceroxe.rt.renderer.api.MeshAsset;
 public final class OpticalMediumMesh {
     private final String profileId;
     private final Medium medium;
+    private final LiquidOptics.Profile liquid;
     private final float[] positions;
     // Only present if repairing an RT vertex fan would move or retriangulate a host quad.
     private final float[] originalRasterQuads;
@@ -26,16 +27,17 @@ public final class OpticalMediumMesh {
     private final MeshAsset.Topology topology;
 
     public OpticalMediumMesh(String profileId, Medium medium, float[] positions, int[] indices) {
-        this(profileId, medium, positions, indices, -1, NO_INSETS, new BitSet(), null, false);
+        this(profileId, medium, positions, indices, -1, NO_INSETS, new BitSet(), null, false,null);
     }
 
-    private OpticalMediumMesh(String profileId, Medium medium, float[] positions, int[] indices, int rasterIndexCount, byte[] waterInsets, BitSet continuationFaces, float[] originalRasterQuads, boolean owned) {
+    private OpticalMediumMesh(String profileId, Medium medium, float[] positions, int[] indices, int rasterIndexCount, byte[] waterInsets, BitSet continuationFaces, float[] originalRasterQuads, boolean owned,LiquidOptics.Profile liquid) {
         if (profileId == null || profileId.isBlank() || medium == null || positions == null || indices == null
                 || positions.length % 3 != 0 || indices.length % 3 != 0) {
             throw new IllegalArgumentException("Invalid optical medium mesh");
         }
         this.profileId = profileId;
         this.medium = medium;
+        this.liquid=liquid;
         this.positions = owned ? positions : positions.clone();
         this.indices = owned ? indices : indices.clone();
         this.originalRasterQuads = originalRasterQuads;
@@ -69,7 +71,7 @@ public final class OpticalMediumMesh {
     /** Source, containment index and exported mesh channels charged to a hidden boundary. */
     public long parkedPayloadBytes() {
         long source = (long) positions.length * Float.BYTES + (long) indices.length * Integer.BYTES;
-        long waterFrames = profileId.equals("water") && rasterIndexCount() > 0 ? (long) positions.length * 3 * Float.BYTES : 0;
+        long waterFrames = liquidSurface() && rasterIndexCount() > 0 ? (long) positions.length * 3 * Float.BYTES : 0;
         return 2 * source + containment.indexBytes() + continuationFaces.size() / 8L + waterInsets.length
                 + (long) triangleCount() * Long.BYTES + waterFrames
                 + (originalRasterQuads == null ? 0L : (long) originalRasterQuads.length * Float.BYTES);
@@ -86,6 +88,8 @@ public final class OpticalMediumMesh {
         if (originalRasterQuads == null) { out.put(indices, 0, rasterIndexCount()); return; }
         for (int v=0; v<rasterVertexCount(); v+=4) out.put(v).put(v+1).put(v+2).put(v).put(v+2).put(v+3);
     }
+    public boolean liquidSurface(){return profileId.equals("water")||liquid!=null;}
+    public LiquidOptics.Profile registeredLiquid(){return liquid;}
     boolean hasWaterSurfaceRange() { return rasterIndexCount >= 0; }
     int waterTopVertices() { return (rasterIndexCount/6-waterInsets.length)*4; }
 
@@ -254,6 +258,9 @@ public final class OpticalMediumMesh {
         }
 
         OpticalMediumMesh build(String id, Medium medium) {
+            return build(id,medium,null);
+        }
+        OpticalMediumMesh build(String id,Medium medium,LiquidOptics.Profile liquid){
             // A single occupied cell cannot pinch against itself.
             for (int quad = 1; quad < (vertices >>> 2); quad++) {
                 if (owners[quad] == owners[0]) continue;
@@ -261,7 +268,7 @@ public final class OpticalMediumMesh {
                 break;
             }
             return new OpticalMediumMesh(id, medium, Arrays.copyOf(positions, vertices * 3),
-                    Arrays.copyOf(indices, indexCount), rasterIndexCount, waterInsets==null?NO_INSETS:waterInsets.toByteArray(), (BitSet) continuationFaces.clone(), originalRasterQuads, true);
+                    Arrays.copyOf(indices, indexCount), rasterIndexCount, waterInsets==null?NO_INSETS:waterInsets.toByteArray(), (BitSet) continuationFaces.clone(), originalRasterQuads, true,liquid);
         }
 
         private void separateTangencies() {

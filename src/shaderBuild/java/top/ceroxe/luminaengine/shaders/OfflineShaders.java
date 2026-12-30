@@ -116,9 +116,10 @@ public final class OfflineShaders {
         shader("world_handoff", "vsh");
         shader("world_handoff", "fsh");
         shader("highlight_resolve", "vsh");
-        for (String stage : List.of("highlight_filter", "highlight_resolve", "highlight_add", "image_finish",
+        for (String stage : List.of("cloud_layer", "cloud_resolve", "highlight_filter", "highlight_resolve", "highlight_add", "image_finish",
                 "print_resolve", "sensor_meter", "sensor_integrate", "sensor_latch", "sensor_columns", "sensor_finish", "photo_optics")) shader(stage, "fsh");
         shader("frame_generation_motion", "comp");
+        WeatherAtlas.write(output.resolve("assets/luminaengine/textures/environment/weather.png"));
     }
 
     private void referenceShaders() throws IOException {

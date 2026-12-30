@@ -42,6 +42,17 @@ public final class BlockLightIndex {
     public int sourceCount() { return sources; }
     public int sectionCount() { return sections.size(); }
     @FunctionalInterface public interface EmitterVisitor { void accept(int x,int y,int z,int kind); }
+    /** Read only the requested current sections; no second retained list for host text. */
+    public void visitLocal(SectionRange range,EmitterVisitor visitor){
+        for(int sy=range.minY;sy<=range.maxY;sy++)for(int sz=range.minZ;sz<=range.maxZ;sz++)for(int sx=range.minX;sx<=range.maxX;sx++){
+            var values=sections.get(new Section(sx,sy,sz));
+            if(values==null)continue;
+            for(var it=Short2IntMaps.fastIterator(values);it.hasNext();){
+                var e=it.next();int cell=e.getShortKey();
+                visitor.accept(16*sx+(cell&15),16*sy+((cell>>4)&15),16*sz+(cell>>8),e.getIntValue()&15);
+            }
+        }
+    }
     public void visitDisplayEmitters(EmitterVisitor visitor){
         for(var entry:sections.entrySet()){
             var s=entry.getKey();

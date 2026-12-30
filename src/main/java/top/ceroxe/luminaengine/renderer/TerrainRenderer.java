@@ -37,14 +37,23 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
     private final FeatureScene features=new FeatureScene();
     private WorldFrameHandoff worldHandoff;
     private WorldPending worldPending;
-    private record WorldPending(TerrainFrame terrain,CameraFrame camera,long generation,long atlasContent,long settingsRevision,long started,boolean submitted,
-            java.util.concurrent.CompletableFuture<NativeLightingDriver.WorldPacket> future) { }
+    private record WorldPending(TerrainFrame terrain,CameraFrame camera,long generation,long atlasContent,long settingsRevision,long started,String rejected,
+            java.util.concurrent.CompletableFuture<NativeLightingDriver.WorldPacket> future) {
+        boolean submitted(){return rejected==null;}
+    }
     private java.util.concurrent.CompletionStage<Void> nativeRetirement = java.util.concurrent.CompletableFuture.completedStage(null);
     private boolean worldResourcesUsed;
     private final RetainedTerrainScene scene=new RetainedTerrainScene();
     private final OpticalTerrainScene optics=new OpticalTerrainScene();
     private final NativeLightSources sources=new NativeLightSources();
     private NativeLightingDriver driver;
+    private boolean firstWorldPresented;
+    // Native warmup and even a produced lease are not a successful handoff.
+    // Keep publishing startup milestones while the first real world is pending.
+    void reportWait(String reason){
+        if(!firstWorldPresented&&driver!=null)driver.reportStartup(reason);
+        else RenderStatus.waiting(reason);
+    }
     private static final Duration FRAME_TIMEOUT = Duration.ofMillis(
             Math.clamp(Long.getLong("luminaengine.timeoutMs", 2_000L), 50L, 30_000L));
     private long revision,sequence,atlasRevision=-1,lightRevision=-1,attributeGeneration;
@@ -77,9 +86,11 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
 
     @Override public boolean startupReady() { return driver != null && driver.warmupReady() && top.ceroxe.luminaengine.shaders.AsyncGlPrograms.ready(); }
 
+    private final RainExposure exposure=new RainExposure();
     @Override public void prepareWorld(TerrainFrame terrain,CameraFrame camera,List<TerrainFrame.Section> drawn,float[] fogColor){
         retireStaleWorld();
-        if(worldPending!=null||RenderControl.disabled())return;
+        if(RenderControl.disabled())return;
+        if(worldPending!=null){if(!firstWorldPresented)driver.reportStartup();return;}
         var minecraft=net.minecraft.client.Minecraft.getInstance();
         // Fabulous copies opaque depth into several independent color targets
         // before translucent composition. One final main color/depth pair
@@ -88,8 +99,9 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
             RenderStatus.waiting("独立透明目标使用原版世界绘制");return;
         }
         if(minecraft.wireframe||!WorldFrameHandoff.supported(minecraft.gameRenderer.mainRenderTarget()))return;
-        if(driver==null){warmup(camera.width,camera.height);return;}
-        if(!driver.warmupReady()){driver.reportStartup();return;}
+        if(driver==null){warmup(camera.width,camera.height);if(driver!=null)driver.reportStartup();return;}
+        if(!firstWorldPresented)driver.reportStartup();
+        if(!driver.warmupReady())return;
         if(driver.worldBusy())return;
         prepareFrame(terrain,camera,drawn,fogColor);
     }
@@ -105,12 +117,12 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
                 +" waitLimitNs="+Math.min(FRAME_TIMEOUT.toNanos(),MAX_PRESENTATION_WAIT_NANOS));
         if(value==null||value.terrain()!=terrain||value.camera()!=camera){retireStaleWorld();return false;}
         if(!value.submitted()){
-            RenderStatus.waiting("本帧世界资源尚不完整，使用原版绘制");retireStaleWorld();return false;
+            reportWait(value.rejected());retireStaleWorld();return false;
         }
         if(!value.future().isDone()&&!NativeLightingDriver.awaitWithin(value.future(),Math.min(FRAME_TIMEOUT.toNanos(),MAX_PRESENTATION_WAIT_NANOS))){
             if(WorldFaultTrace.ENABLED)WorldFaultTrace.log("present.timeout","camera="+camera.sequence+" seq="+sequence+" rev="+revision
                     +" elapsedNs="+(System.nanoTime()-value.started()));
-            RenderStatus.waiting("本帧原生世界未就绪，使用原版绘制");return false;
+            reportWait("本帧原生世界未就绪，使用原版绘制");return false;
         }
         worldPending=null;
         var completed=value.future().join();
@@ -120,12 +132,13 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
                 +" available="+(output!=null)+" nativeSeq="+(output==null?-1:output.frame().sequence())
                 +" outputGeneration="+(output==null?-1:output.frame().resourceGeneration())+" expectedGeneration="+value.generation()
                 +" atlasGeneration="+atlas.generation()+" settings="+value.settingsRevision()+" currentSettings="+RenderSettings.revision());
-        if(output==null){RenderStatus.waiting("本帧原生色深不可用，使用原版绘制");return false;}
+        if(output==null){reportWait("本帧原生色深不可用，使用原版绘制");return false;}
         boolean passToDisplay=false;
         try{
             if(value.generation()!=atlas.generation()||output.frame().resourceGeneration()!=value.generation()
-                    ||value.settingsRevision()!=RenderSettings.revision()||!atlas.stillPublished(value.atlasContent())
-                    ||!features.currentWorldCapture(FeatureGeometry.snapshot()))return false;
+                    ||!atlas.stillPublished(value.atlasContent())){reportWait("本帧图集已更新，等待同步");return false;}
+            if(value.settingsRevision()!=RenderSettings.revision()){reportWait("本帧渲染设置已更新");return false;}
+            if(!features.currentWorldCapture(FeatureGeometry.snapshot())){reportWait("本帧动态几何已更新");return false;}
             if(worldHandoff==null)worldHandoff=new WorldFrameHandoff();
             passToDisplay=true;
         }finally{if(!passToDisplay)output.close();}
@@ -135,6 +148,7 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
             return false;
         }
         StageTiming.sequence(nativeSequence);
+        firstWorldPresented=true;
         deliveredFrames++;tracedFrames++;
         RenderStatus.active(scene.size(),(System.nanoTime()-value.started())/1e6);
         if(WorldFaultTrace.ENABLED)WorldFaultTrace.log("present.success","camera="+camera.sequence+" seq="+nativeSequence+" rev="+revision
@@ -157,15 +171,17 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
         atlas.ensureAtlases(net.minecraft.client.Minecraft.getInstance());
         step.next("prepare.gridPolicy");
         int divisor=RenderSettings.SHADOW_SCALE.value();
-        int width=ShadowSampling.extent(camera.width,divisor,false);
-        int height=ShadowSampling.extent(camera.height,divisor,false);
+        boolean aligned=ShadowSampling.pixelAlignedTransmission(terrain.optics(),RenderSettings.OPTICAL_DIFFUSE.enabled()
+                &&!RenderSettings.COMPACT_LIGHTING.startedEnabled());
+        int width=ShadowSampling.extent(camera.width,divisor,aligned);
+        int height=ShadowSampling.extent(camera.height,divisor,aligned);
         step.next("prepare.casters");
         var featureFrame=FeatureGeometry.snapshot();
         if(!features.poll(featureFrame,camera,atlas,terrain))
             top.ceroxe.luminaengine.diagnostics.ComponentTiming.count("entity.incompleteCapture",1);
         step.next("prepare.atlasPoll");
-        if(!atlas.poll(terrain,features.atlasParts())){RenderStatus.waiting("等待镂空纹理");return;}
-        if(MinecraftLighting.hostResponse()==null){RenderStatus.waiting("等待原生光照表");return;}
+        if(!atlas.poll(terrain,features.atlasParts())){reportWait("等待镂空纹理");return;}
+        if(MinecraftLighting.hostResponse()==null){reportWait("等待原生光照表");return;}
         long started=System.nanoTime();
         step.next("prepare.transaction");
         shadowWidth=width;shadowHeight=height;
@@ -208,7 +224,7 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
         boolean cameraWater=TerrainBridge.requiresCameraWaterMedium();
         float rain=TerrainBridge.rainAmount();
         step.next("prepare.cameraMedia");
-        var cameraMedia=optics.containingInstances(camera.x(),camera.y(),camera.z());
+        var cameraMedia=optics.containingInstances(camera.x(),camera.y(),camera.z(),LiquidMedia.tracesLiquid());
         if (OpticalDiagnostics.ENABLED) OpticalDiagnostics.opticalScene(terrain.optics(), camera);
         step.next("prepare.lightingPlan");
         var requested=worldPlan(width,height,environment,moon,rain);
@@ -240,7 +256,12 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
         RtxptWorldAccess.View view=null;
         if(nativeDraws!=null&&(!cameraWater||!cameraMedia.isEmpty())){
             var origin=new float[]{(float)camera.x(),(float)camera.y(),(float)camera.z()};
-            view=new RtxptWorldAccess.View(camera.width,camera.height,atlasRevision,camera.reversedClipFromRelative(origin),origin,worldFog,nativeDraws);
+            var level=net.minecraft.client.Minecraft.getInstance().level;
+            boolean fill=level!=null&&RenderSettings.LOCAL_DIFFUSE_FILL.enabled()&&WorldAtmosphere.airView();
+            var field=fill?SectionIrradiance.prepare(level,camera):null;
+            var nearby=fill&&(BOUNCE_SAMPLES<=0||RenderSettings.COMPACT_LIGHTING.startedEnabled())?NearDiffuse.snapshot(level,camera):null;
+            view=new RtxptWorldAccess.View(camera.width,camera.height,atlasRevision,camera.reversedClipFromRelative(origin),origin,worldFog,nativeDraws,field,
+                    level==null?null:exposure.surfaceFrame(level,LiquidMedia.tracesLiquid()&&!cameraMedia.isEmpty()),nearby);
         }
         if(WorldFaultTrace.ENABLED)WorldFaultTrace.log("submit.world","camera="+camera.sequence+" seq="+sequence+" rev="+revision
                 +" view="+(view!=null)+" grid="+width+"x"+height+" output="+camera.width+"x"+camera.height
@@ -248,7 +269,9 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
                 +" atlas="+atlasRevision+" reset="+reset+" changed="+changed+" rain="+rain+" water="+cameraWater
                 +" fogStart="+fog.sphericalStart()+" fogEnd="+fog.sphericalEnd());
         var future=driver.prepareWorld(request,requested,publication,blockSources,dynamicSources,range,view);
-        worldPending=new WorldPending(terrain,camera,atlasRevision,atlas.contentRevision(),RenderSettings.revision(),started,view!=null,future);
+        String rejected=view!=null?null:!OpticalFallbackDraw.worldSupported()?"透明模型网格不完整":
+                terrainIds==null?"可见地形与驻留场景尚未同步":featureIds==null?"动态模型尚未就绪":"水下相机尚未匹配介质";
+        worldPending=new WorldPending(terrain,camera,atlasRevision,atlas.contentRevision(),RenderSettings.revision(),started,rejected,future);
         if(view!=null)previousClock=clock;
         }
     }
@@ -279,8 +302,11 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
     // The optional finite bounce uses the same irradiance plane as transmission.
     private static final int BOUNCE_SAMPLES=Integer.getInteger("luminaengine.nativeBounceSamples",0);
     private static NativeLightingPlan worldPlan(int width,int height,EnvironmentState environment,NativeLightingPlan.Directional moon,float rain){
-        return worldPlan(width,height,environment,moon,rain,BOUNCE_SAMPLES,RenderSettings.OPTICAL_DIFFUSE.enabled(),
+        boolean compact=RenderSettings.COMPACT_LIGHTING.startedEnabled();
+        var plan=worldPlan(width,height,environment,moon,rain,compact?0:BOUNCE_SAMPLES,!compact&&RenderSettings.OPTICAL_DIFFUSE.enabled(),
                 RenderSettings.DIELECTRIC_RADIANCE.enabled(),RenderSettings.DIRECTIONAL_SPECULAR.enabled());
+        if(!RenderSettings.SHADOW_RECONSTRUCTION.enabled()||!RenderSettings.SUN_PENUMBRA.enabled())plan=plan.withSunAngularRadius(0);
+        return compact?plan.withEncoding(NativeLightingPlan.Encoding.COMPACT_RESPONSE_UNORM8):plan;
     }
     static NativeLightingPlan worldPlan(int width,int height,EnvironmentState environment,NativeLightingPlan.Directional moon,
             float rain,int bounceSamples,boolean opticalDiffuse,boolean dielectric,boolean specular){
@@ -305,6 +331,8 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
     }
     @Override public void resetWorld(){if(worldResourcesUsed)close();}
     @Override public void close(){
+        SectionIrradiance.close();
+        exposure.close();
         Throwable failure=null;
         var world=worldPending;worldPending=null;
         if(world!=null&&!world.future().cancel(false)&&!world.future().isCompletedExceptionally())
@@ -325,7 +353,7 @@ public final class TerrainRenderer implements TerrainBridge.Sink {
         failure=cleanup(failure,atlas::close);failure=cleanup(failure,features::close);
         scene.reset();optics.reset();sources.reset();
         revision=sequence=attributeGeneration=0;atlasRevision=lightRevision=-1;lightData=List.of();response=null;previousClock=null;
-        worldResourcesUsed=false;shadowWidth=shadowHeight=0;
+        firstWorldPresented=false;worldResourcesUsed=false;shadowWidth=shadowHeight=0;
         lightsDisabled=false;
         if(failure instanceof RuntimeException e)throw e;
         if(failure instanceof Error e)throw e;

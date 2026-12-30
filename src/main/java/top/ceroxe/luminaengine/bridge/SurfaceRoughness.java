@@ -44,6 +44,7 @@ public final class SurfaceRoughness {
         private final int w,h;
         private final float factor,metal;
         private final boolean hasSpec,hasNormal,hasEmission,uniform;
+        private boolean relief;
         private LabPbr.Sheet spec,normal,base;
         private SpritePixels sprite;
         private TextureAsset pendingSpec,pendingNormal,pendingEmission;
@@ -69,10 +70,11 @@ public final class SurfaceRoughness {
         public TextureAsset texture(){return uniform?null:pendingSpec;}
         public TextureAsset normal(){return pendingNormal;}
         public TextureAsset emissive(){return pendingEmission;}
-        public boolean mapped(){return hasNormal||hasSpec;}
+        public boolean mapped(){return hasNormal||hasSpec||relief;}
         public boolean animated(){return spec!=null&&spec.animated()||normal!=null&&normal.animated()||hasEmission&&(base!=null&&base.animated()||sprite!=null&&sprite.luminaengine$animation()!=null);}
         public MaterialAsset.Builder apply(MaterialAsset.Builder b){
             if(!mapped())return b;
+            if(relief)return b.surfaceRelief(true).normalTextureId(id+1);
             b.labPbr(true);
             // Even a uniform map has an F0 code. Keep it in a one-pixel texture, not an inferred metal ID.
             if(hasSpec)b.roughness(1).metallic(1).metallicRoughnessTextureId(id);
@@ -85,7 +87,7 @@ public final class SurfaceRoughness {
         /** In-place material updates must not remove texture IDs that the replacement also upserts. */
         public void retireReplaced(SceneTransaction.Builder tx,Sample replacement){
             if(hasSpec&&(replacement==null||!replacement.hasSpec))tx.removeTexture(id);
-            if(hasNormal&&(replacement==null||!replacement.hasNormal))tx.removeTexture(id+1);
+            if((hasNormal||relief)&&(replacement==null||!(replacement.hasNormal||replacement.relief)))tx.removeTexture(id+1);
             if(hasEmission&&(replacement==null||!replacement.hasEmission))tx.removeTexture(id+2);
         }
         public boolean publish(SceneTransaction.Builder tx){
@@ -137,7 +139,16 @@ public final class SurfaceRoughness {
         var source=MaterialSource.of(sprite);
         var s=LabPbr.sidecar(resources,base,width,height,clock,true,source);
         var n=LabPbr.sidecar(resources,base,width,height,clock,false,source);
-        if(s==null&&n==null)return defaults(MaterialSource.vanilla(resources,base,sprite)?base:null);
+        if(s==null&&n==null){
+            if(!MaterialSource.vanilla(resources,base,sprite))return defaults(null);
+            if(sprite==null||!base.getPath().startsWith("textures/block/"))return defaults(base);
+            var tile=base.withPath(path->path.substring(9,path.length()-4));
+            byte[] packed=SurfaceDetail.bake(tile,sprite,width,height,clock!=null);
+            if(packed==null)return defaults(base);
+            var result=new Sample(base,id,width,height,null,null,null,null);
+            result.relief=true;result.pendingNormal=texture(id+1,width,height,packed);
+            return result;
+        }
         var color=s!=null&&s.emitting&&sprite==null?LabPbr.load(resources,base,width,height,clock,false):null;
         return new Sample(base,id,width,height,s,n,color,sprite);
     }

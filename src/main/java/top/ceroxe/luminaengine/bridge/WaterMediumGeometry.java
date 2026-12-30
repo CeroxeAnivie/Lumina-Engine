@@ -28,14 +28,19 @@ public final class WaterMediumGeometry {
 
     private static final class CompileState {
         WaterMediumGeometry geometry;
+        WaterMediumGeometry current;
+        final java.util.Map<LiquidOptics.Profile,WaterMediumGeometry> registered=new java.util.LinkedHashMap<>();
         boolean active;
     }
 
-    WaterMediumGeometry() {}
+    private final LiquidOptics.Profile profile;
+    WaterMediumGeometry() {this(null);}
+    private WaterMediumGeometry(LiquidOptics.Profile profile){this.profile=profile;}
 
     public static void beginSection() {
         var state = SCRATCH.get();
         if (state.active && state.geometry != null) state.geometry.clear();
+        state.current=null;state.registered.clear();
         state.active = true;
     }
 
@@ -43,12 +48,22 @@ public final class WaterMediumGeometry {
         var state = SCRATCH.get();
         if (!state.active) return;
         if (state.geometry == null) state.geometry = new WaterMediumGeometry();
+        state.current=state.geometry;
         state.geometry.occupy(x, y, z, fluidHeight);
+    }
+
+    public static void registeredCell(LiquidOptics.Profile profile,BlockPos pos,float height){
+        var state=SCRATCH.get();if(!state.active)return;
+        state.current=state.registered.computeIfAbsent(profile,WaterMediumGeometry::new);
+        state.current.occupy(pos.getX()&15,pos.getY()&15,pos.getZ()&15,height);
+    }
+    private boolean joins(net.minecraft.world.level.material.FluidState fluid){
+        return profile==null?fluid.is(FluidTags.WATER):profile.equals(LiquidOptics.profile(fluid));
     }
 
     public static void cornerHeights(int x, int y, int z, float nw, float sw, float se, float ne) {
         var state = SCRATCH.get();
-        if (state.active) state.geometry.slopedTop(x, y, z, nw, sw, se, ne);
+        if (state.active) state.current.slopedTop(x, y, z, nw, sw, se, ne);
     }
 
     /** Reads the section compiler's one-cell halo only at a partition face. */
@@ -56,16 +71,16 @@ public final class WaterMediumGeometry {
         int x=pos.getX()&15, y=pos.getY()&15, z=pos.getZ()&15;
         if(x!=0 && x!=15 && y!=0 && y!=15 && z!=0 && z!=15)return;
         var state=SCRATCH.get();
-        if(!state.active || state.geometry==null)return;
-        var geometry=state.geometry;
+        if(!state.active || state.current==null)return;
+        var geometry=state.current;
         var p=geometry.neighbor;
         int mask=0;
-        if(x==0 && level.getFluidState(p.setWithOffset(pos,-1,0,0)).is(FluidTags.WATER))mask|=WEST;
-        if(x==15 && level.getFluidState(p.setWithOffset(pos,1,0,0)).is(FluidTags.WATER))mask|=EAST;
-        if(y==0 && level.getFluidState(p.setWithOffset(pos,0,-1,0)).is(FluidTags.WATER))mask|=DOWN;
-        if(y==15 && level.getFluidState(p.setWithOffset(pos,0,1,0)).is(FluidTags.WATER))mask|=UP;
-        if(z==0 && level.getFluidState(p.setWithOffset(pos,0,0,-1)).is(FluidTags.WATER))mask|=NORTH;
-        if(z==15 && level.getFluidState(p.setWithOffset(pos,0,0,1)).is(FluidTags.WATER))mask|=SOUTH;
+        if(x==0 && geometry.joins(level.getFluidState(p.setWithOffset(pos,-1,0,0))))mask|=WEST;
+        if(x==15 && geometry.joins(level.getFluidState(p.setWithOffset(pos,1,0,0))))mask|=EAST;
+        if(y==0 && geometry.joins(level.getFluidState(p.setWithOffset(pos,0,-1,0))))mask|=DOWN;
+        if(y==15 && geometry.joins(level.getFluidState(p.setWithOffset(pos,0,1,0))))mask|=UP;
+        if(z==0 && geometry.joins(level.getFluidState(p.setWithOffset(pos,0,0,-1))))mask|=NORTH;
+        if(z==15 && geometry.joins(level.getFluidState(p.setWithOffset(pos,0,0,1))))mask|=SOUTH;
         geometry.continuations[key(x,y,z)]=(byte)mask;
     }
 
@@ -78,7 +93,17 @@ public final class WaterMediumGeometry {
         if (x0==x1 && x1==x2) face=z1>z0?EAST:WEST;
         else if (z0==z1 && z1==z2) face=x1>x0?NORTH:SOUTH;
         else face=(z1-z0)*(x2-x0)>(x1-x0)*(z2-z0)?UP:DOWN;
-        state.geometry.markFace(state.geometry.currentCell,face);
+        state.current.markFace(state.current.currentCell,face);
+    }
+
+    public static java.util.List<OpticalMediumMesh> finishMedia(java.util.List<OpticalMediumMesh> existing){
+        var water=finishSection();var state=SCRATCH.get();state.current=null;
+        if(water==null&&state.registered.isEmpty())return existing;
+        var media=new java.util.ArrayList<>(existing);
+        if(water!=null)media.add(water);
+        try{for(var liquid:state.registered.values())media.add(liquid.mesh());}
+        finally{state.registered.clear();}
+        return java.util.List.copyOf(media);
     }
 
     public static OpticalMediumMesh finishSection() {
@@ -165,7 +190,11 @@ public final class WaterMediumGeometry {
                 emitFace(builder,key,face,packed);
             }
         }
-        return builder.build(PROFILE, WATER);
+        if(profile==null)return builder.build(PROFILE,WATER);
+        var medium=profile.medium();var a=medium.absorption();
+        // Profiles with identical optical properties share one boundary, including
+        // separate flowing/still registrations. Different media must never weld.
+        return builder.build("liquid/"+medium.indexOfRefraction()+"/"+a.red()+"/"+a.green()+"/"+a.blue()+"/"+profile.roughness(),medium,profile);
     }
 
     private static void emitFace(OpticalMediumMesh.Builder builder,int key,int face,long packed){

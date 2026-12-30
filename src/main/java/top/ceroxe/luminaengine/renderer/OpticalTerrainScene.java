@@ -38,6 +38,8 @@ final class OpticalTerrainScene {
     private final ParkedLeaves<Key,Node> parked=new ParkedLeaves<>(96,12L*1024*1024);
     private final Long2ObjectOpenHashMap<Map<String,Node>> profilesBySection=new Long2ObjectOpenHashMap<>();
     private final Map<String,Long> materialIds=new HashMap<>();
+    private record LiquidFaces(long surface,long seam){}
+    private final Map<String,LiquidFaces> liquidFaces=new HashMap<>();
     private final Map<String,Medium> materials=new HashMap<>();
     private final Map<String,Integer> materialReferences=new HashMap<>();
     private final Set<String> unusedMaterials=new HashSet<>();
@@ -101,7 +103,7 @@ final class OpticalTerrainScene {
         boolean sameBoundary=!fresh&&source.sameBoundary(node.source);
         if(sameBoundary&&!waking)return materialChanged;
         var lighting=new NativeLightingPublication.Instance(node.instance,DIELECTRIC_BOUNDARY,1,0,0,0,0,0);
-        if(material==WaterSurfaceNormals.MATERIAL_ID)lighting=lighting.withNormalScroll(WaterSurfaceNormals.SCROLL_U,WaterSurfaceNormals.SCROLL_V);
+        if(source.liquidSurface()&&source.rasterIndexCount()>0)lighting=lighting.withNormalScroll(WaterSurfaceNormals.SCROLL_U,WaterSurfaceNormals.SCROLL_V);
         if(sameBoundary){
             attributes.add(lighting);generation++;return materialChanged;
         }
@@ -110,8 +112,8 @@ final class OpticalTerrainScene {
         if(WATER_BOUNDARY_DUMP_DIR!=null)dumpWaterBoundaryMesh(section,source);
         long[] faceMaterials=materialIdsForTriangles(material,source.triangleCount());
         var frames=WaterSurfaceNormals.EMPTY;
-        if(source.profileId().equals("water")){
-            source.assignContinuationMaterial(faceMaterials,WATER_CONTINUATION_MATERIAL);
+        if(source.liquidSurface()){
+            source.assignContinuationMaterial(faceMaterials,liquidFaces.get(source.profileId()).seam());
             frames=WaterSurfaceNormals.channels(source.positionView(),source.indexView(),source.rasterIndexCount(),section.x(),section.y(),section.z());
         }
         var mesh=MeshAsset.adoptImmutableArrays(node.mesh,source.topology(),frames.normals(),frames.tangents(),
@@ -196,17 +198,21 @@ final class OpticalTerrainScene {
             var builder=MaterialAsset.builder(id).baseColorRgba8(0xffffffff).transmission(1)
                     .indexOfRefraction(medium.indexOfRefraction()).roughness(0).doubleSided(true);
             transaction.upsert(builder.build());
-            if(profile.equals("water")) {
-                transaction.upsert(MaterialAsset.builder(WATER_CONTINUATION_MATERIAL).transmission(1)
+            if(source.liquidSurface()) {
+                if(liquidFaces.isEmpty())transaction.upsert(WaterSurfaceNormals.texture());
+                var faces=liquidFaces.computeIfAbsent(profile,key->source.registeredLiquid()==null
+                        ?new LiquidFaces(WaterSurfaceNormals.MATERIAL_ID,WATER_CONTINUATION_MATERIAL)
+                        :new LiquidFaces(MATERIAL_BASE+nextMaterial++,MATERIAL_BASE+nextMaterial++));
+                transaction.upsert(MaterialAsset.builder(faces.seam()).transmission(1)
                     .indexOfRefraction(medium.indexOfRefraction()).roughness(0).doubleSided(true).mediumContinuation(true).build());
-                transaction.upsert(WaterSurfaceNormals.texture());
-                transaction.upsert(MaterialAsset.builder(WaterSurfaceNormals.MATERIAL_ID)
+                transaction.upsert(MaterialAsset.builder(faces.surface())
                     .baseColorRgba8(0xffffffff).transmission(1).indexOfRefraction(medium.indexOfRefraction())
-                    .roughness(0).doubleSided(true).normalTextureId(WaterSurfaceNormals.TEXTURE_ID).build());
+                    .roughness(source.registeredLiquid()==null?0:source.registeredLiquid().roughness())
+                    .doubleSided(true).normalTextureId(WaterSurfaceNormals.TEXTURE_ID).build());
             }
             materials.put(profile,medium);
         }
-        return profile.equals("water") && source.rasterIndexCount()>0 ? WaterSurfaceNormals.MATERIAL_ID : id;
+        return source.liquidSurface() && source.rasterIndexCount()>0 ? liquidFaces.get(profile).surface() : id;
     }
 
     private static long[] materialIdsForTriangles(long material,int triangles){
@@ -258,9 +264,11 @@ final class OpticalTerrainScene {
         for(var profile:unusedMaterials){
             materialReferences.remove(profile);materials.remove(profile);
             transaction.removeMaterial(materialIds.remove(profile));
-            if(profile.equals("water"))transaction.removeMaterial(WaterSurfaceNormals.MATERIAL_ID)
-                    .removeMaterial(WATER_CONTINUATION_MATERIAL)
-                    .removeTexture(WaterSurfaceNormals.TEXTURE_ID);
+            var faces=liquidFaces.remove(profile);
+            if(faces!=null){
+                transaction.removeMaterial(faces.surface()).removeMaterial(faces.seam());
+                if(liquidFaces.isEmpty())transaction.removeTexture(WaterSurfaceNormals.TEXTURE_ID);
+            }
         }
         unusedMaterials.clear();
     }
@@ -272,12 +280,15 @@ final class OpticalTerrainScene {
     boolean hasLeaves(){return !nodes.isEmpty()||parked.size()!=0;}
 
     List<Long> containingInstances(double x,double y,double z){
+        return containingInstances(x,y,z,true);
+    }
+    List<Long> containingInstances(double x,double y,double z,boolean water){
         int sx=(int)Math.floor(x/SECTION_SIZE),sy=(int)Math.floor(y/SECTION_SIZE),sz=(int)Math.floor(z/SECTION_SIZE);
         var section=profilesBySection.get(SectionPos.asLong(sx,sy,sz));
         if(section==null)return List.of();
         float localX=sectionLocal(x,sx),localY=sectionLocal(y,sy),localZ=sectionLocal(z,sz);
         ArrayList<Long> containing=null;
-        for(var node:section.values())if(node.source.contains(localX,localY,localZ)){
+        for(var node:section.values())if((water||!node.source.liquidSurface())&&node.source.contains(localX,localY,localZ)){
             if(containing==null)containing=new ArrayList<>(1);
             containing.add(node.instance);
         }
@@ -292,7 +303,7 @@ final class OpticalTerrainScene {
     void reset(){resetState();generation=0;}
 
     private void resetState(){
-        nodes.clear();parked.clear();profilesBySection.clear();materialIds.clear();materials.clear();materialReferences.clear();unusedMaterials.clear();
+        nodes.clear();parked.clear();profilesBySection.clear();materialIds.clear();materials.clear();liquidFaces.clear();materialReferences.clear();unusedMaterials.clear();
         attributes.clear();nextMesh=nextInstance=nextMaterial=0;publication=null;
     }
 }

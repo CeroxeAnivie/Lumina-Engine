@@ -40,10 +40,14 @@ class OpticalTerrainSceneTest {
             assertTrue(retained.synchronize(frame, atlas, transaction));
             assertTrue(optics.synchronize(frame.optics(), transaction, false));
             var upserts = transaction.build().upserts();
-            assertEquals(2, upserts.instances().size());
+            assertEquals(3, upserts.instances().size());
+            var camera = upserts.instances().stream().filter(i -> i.visibilityMask()==16).findFirst().orElseThrow();
+            assertFalse(camera.castsShadow());
+            assertTrue(camera.mediumBoundary().isEmpty());
+            assertEquals(0,retained.attributes().stream().filter(a->a.id()==camera.id()).findFirst().orElseThrow().roles());
 
             var exact = upserts.instances().stream().filter(i -> i.mediumBoundary().isPresent()).findFirst().orElseThrow();
-            var shadow = upserts.instances().stream().filter(i -> i.mediumBoundary().isEmpty()).findFirst().orElseThrow();
+            var shadow = upserts.instances().stream().filter(i -> i.castsShadow()&&i.mediumBoundary().isEmpty()).findFirst().orElseThrow();
             var exactRole = optics.attributes().getFirst();
             var shadowRole = retained.attributes().getFirst();
             assertEquals(exact.id(), exactRole.id());
@@ -175,6 +179,8 @@ class OpticalTerrainSceneTest {
         assertTrue(scene.synchronize(snapshot(owner, 1, List.of(initial)), transaction, false));
         long waterId = transaction.build().upserts().instances().getFirst().id();
         assertEquals(List.of(waterId), scene.containingInstances(.5, .5, .5));
+        assertTrue(scene.containingInstances(.5,.5,.5,false).isEmpty(),"disabled water keeps vanilla camera fog");
+        assertEquals(List.of(waterId),scene.containingInstances(.5,.5,.5,true),"switch does not discard the physical boundary");
         assertTrue(scene.containingInstances(2.5, .5, .5).isEmpty());
 
         var replacement = section(0, waterBox(2));

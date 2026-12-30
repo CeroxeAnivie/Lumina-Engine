@@ -7,12 +7,32 @@ import java.util.Optional;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 import top.ceroxe.rt.renderer.rtxpt.RtxptWorldAccess;
+import top.ceroxe.luminaengine.RenderStatus;
 import org.junit.jupiter.api.Test;
 import top.ceroxe.rt.renderer.api.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Pure CPU ownership checks: no provider discovery, native initialization or GL context. */
 class NativeLightingDriverLifecycleTest {
+    @Test void startupSurvivesTimeoutAndStaleLeaseUntilActualWorldHandoff() throws Exception {
+        var driver=new NativeLightingDriver(Path.of("build/test-runtime"));
+        try(var terrain=new TerrainRenderer(Path.of("build/test-runtime"))){
+            var owner=TerrainRenderer.class.getDeclaredField("driver");owner.setAccessible(true);owner.set(terrain,driver);
+            var stage=NativeLightingDriver.class.getDeclaredField("startupStage");stage.setAccessible(true);
+            for(var milestone:stage.getType().getEnumConstants()){
+                stage.set(driver,milestone);driver.reportStartup();
+                var original=RenderStatus.current().startup();assertNotNull(original);
+                terrain.reportWait("使用原版绘制");
+                assertEquals(original,RenderStatus.current().startup());
+                assertEquals("使用原版绘制",RenderStatus.current().detail());
+                driver.reportStartup();assertEquals(original,RenderStatus.current().startup());
+            }
+            assertEquals(97,RenderStatus.current().startup().floor());
+            var presented=TerrainRenderer.class.getDeclaredField("firstWorldPresented");presented.setAccessible(true);presented.set(terrain,true);
+            RenderStatus.active(1,1);terrain.reportWait("本帧未就绪");
+            assertNull(RenderStatus.current().startup());
+        }finally{RenderStatus.waiting("等待世界");}
+    }
     @Test void warmupGateReturnsImmediatelyAndSurfacesCompletedFailure() {
         var task = new CompletableFuture<Void>();
         assertFalse(NativeLightingDriver.pollWarmup(task));

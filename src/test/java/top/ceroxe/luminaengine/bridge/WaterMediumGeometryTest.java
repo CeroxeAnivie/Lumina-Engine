@@ -10,6 +10,20 @@ import org.junit.jupiter.api.Test;
 import top.ceroxe.rt.renderer.api.MeshAsset;
 
 class WaterMediumGeometryTest {
+    @Test void explicitFlowingProfilesHaveIndependentVolumesAndDoNotSurviveSectionReuse(){
+        var medium=new top.ceroxe.rt.renderer.api.Medium(new top.ceroxe.rt.renderer.api.Rgb(.3f,.1f,.2f),1.42f);
+        var profile=new LiquidOptics.Profile(medium,false,.17f);
+        WaterMediumGeometry.beginSection();
+        WaterMediumGeometry.registeredCell(profile,new net.minecraft.core.BlockPos(-1,2,3),.75f);
+        WaterMediumGeometry.rasterFace(15,3,15,4,16,4);
+        WaterMediumGeometry.waterCell(1,2,3,1);
+        var media=WaterMediumGeometry.finishMedia(List.of());
+        assertEquals(2,media.size());var registered=media.get(1);
+        assertEquals(profile,registered.registeredLiquid());assertTrue(registered.liquidSurface());
+        assertTrue(registered.topology().isClosedManifold());assertEquals(6,registered.rasterIndexCount());
+        assertTrue(registered.contains(15.5f,2.5f,3.5f));assertFalse(media.getFirst().contains(15.5f,2.5f,3.5f));
+        WaterMediumGeometry.beginSection();assertTrue(WaterMediumGeometry.finishMedia(List.of()).isEmpty());
+    }
     @Test void vanillaSlopeIsTheClosedMediumTop() {
         WaterMediumGeometry.beginSection();
         WaterMediumGeometry.waterCell(4,2,5,1);

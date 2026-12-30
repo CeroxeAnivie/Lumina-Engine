@@ -12,6 +12,25 @@ import static org.junit.jupiter.api.Assertions.*;
 class RenderSettingsTest {
     @TempDir Path directory;
 
+    @Test void compactLightingPersistsWithoutChangingTheCurrentSession() throws IOException {
+        var file=directory.resolve("compat.properties");
+        Files.writeString(file,"compactLightingGain=0\nvanillaWater=1\n");
+        RenderSettings.load(file);
+        var setting=RenderSettings.COMPACT_LIGHTING;
+        assertThrows(IllegalArgumentException.class,()->RenderSettings.preview(java.util.Map.of(setting,1)));
+        setting.save(1);
+        assertTrue(setting.needsRestart());
+        assertFalse(setting.startedEnabled());
+        RenderSettings.saveLanguage("zh_cn");
+        RenderSettings.load(file);
+        assertTrue(setting.startedEnabled());
+        assertFalse(setting.needsRestart());
+        assertTrue(RenderSettings.VANILLA_WATER.startedEnabled());
+        setting.save(0);
+        assertTrue(setting.startedEnabled());
+        assertTrue(setting.needsRestart());
+    }
+
     @Test void batchCommitsOnceAndResetsToStartupNotFactoryValue() throws IOException {
         var file = directory.resolve("batch.properties");
         RenderSettings.load(file);

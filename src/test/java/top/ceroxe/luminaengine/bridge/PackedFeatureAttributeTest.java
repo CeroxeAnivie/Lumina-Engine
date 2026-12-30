@@ -137,7 +137,12 @@ class PackedFeatureAttributeTest {
                 for (int a = 0; a < 3; a++) assertBits(expectedNormals[split[i] * 3 + a], mesh.normals().get(i * 3 + a));
             }
             assertEquals(IntBuffer.wrap(new int[]{0, 1, 2, 3, 4, 5}), mesh.triangleIndices());
-            assertEquals(LongBuffer.wrap(new long[]{tiles.left().materialId(true), tiles.right().materialId(true)}), mesh.triangleMaterialIds());
+            // Display triangles must preserve the original surface colours,
+            // never bind the auxiliary RGB coverage texture used by shadows.
+            var materials=mesh.triangleMaterialIds();
+            assertEquals(LongBuffer.wrap(new long[]{tiles.left().surfaceMaterial(material), tiles.right().surfaceMaterial(material)}),materials);
+            assertNotEquals(tiles.left().materialId(true),materials.get(0));
+            assertNotEquals(tiles.right().materialId(true),materials.get(1));
             for (String channel : new String[]{"packedLight", "packedNormals"}) {
                 var field = FeatureVertices.class.getDeclaredField(channel);
                 field.setAccessible(true);

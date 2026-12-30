@@ -57,7 +57,8 @@ public final class RenderOptionsScreen extends Screen {
     private Component text(String key) { return session.language.local(Component.translatable(key)); }
 
     private boolean showRestart() {
-        boolean restart = minecraft.options.isRestartRequiredToApplyVideoSettings() || RenderSettings.VANILLA_WATER.needsRestart();
+        boolean restart = minecraft.options.isRestartRequiredToApplyVideoSettings() || RenderSettings.VANILLA_WATER.needsRestart()
+                || RenderSettings.COMPACT_LIGHTING.needsRestart();
         if (themeFailed) view.message(text("luminaengine.ui.themeError"), true);
         else view.message(restart ? text("options.restartRequired") : null);
         return restart || themeFailed;

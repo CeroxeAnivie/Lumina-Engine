@@ -154,7 +154,7 @@ final class GraphicsSession {
         switch (row.mod) {
             case RT, STATUS_HUD, CHUNK_BUILD_THREADS, CHUNK_UPDATE_LATENCY, ENTITY_OCCLUSION, ENTITY_TRANSLUCENT_SORTING,
                     TERRAIN_TRANSLUCENT_SORTING, FOG_OCCLUSION, BLOCK_FACE_CULLING, VISIBLE_TEXTURE_ANIMATIONS,
-                    FRAME_GENERATION, VANILLA_WATER -> { return null; }
+                    FRAME_GENERATION, VANILLA_WATER, COMPACT_LIGHTING -> { return null; }
         }
         if (value(RT) == 0) return needs(RT);
         if (value(CINEMATIC_ATMOSPHERE) == 0) switch (row.mod) {
@@ -170,7 +170,8 @@ final class GraphicsSession {
             case SUN_PENUMBRA -> needs(SHADOW_RECONSTRUCTION);
             case SHADOW_MOTION -> value(SHADOW_SCALE) == 1 ? Component.translatable("luminaengine.ui.coarse") : needs(SHADOW_RECONSTRUCTION);
             case SUN_RADIUS -> value(SHADOW_RECONSTRUCTION) == 0 ? needs(SHADOW_RECONSTRUCTION) : needs(SUN_PENUMBRA);
-            case PIXEL_TRANSMISSION -> needs(OPTICAL_DIFFUSE);
+            case OPTICAL_DIFFUSE, PIXEL_TRANSMISSION -> value(COMPACT_LIGHTING)!=0
+                    ? Component.translatable("luminaengine.ui.hdr") : row.mod==PIXEL_TRANSMISSION ? needs(OPTICAL_DIFFUSE) : null;
             case DIELECTRIC_REFINEMENT -> needs(DIELECTRIC_RADIANCE);
             case LIQUID_SURFACE -> needs(LIQUID_MEDIA);
             case ORE_INTENSITY -> needs(ORE_GLOW);
